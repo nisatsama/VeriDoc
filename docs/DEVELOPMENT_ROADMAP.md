@@ -10,8 +10,8 @@ VeriDoc is built strictly one verified milestone at a time. Each milestone requi
 | **3** | PDF Parsing & Chunking | PyMuPDF extractor, empty/corrupt handling, normalization, structure-aware chunker, unit tests | **Completed (`542ae88`)** |
 | **4** | Embeddings & Vector Storage | `BAAI/bge-small-en-v1.5` embedder, 384-dim `pgvector` persistence & similarity search | **Completed (`41f99ac`)** |
 | **5** | Asynchronous Ingestion | Redis + ARQ worker, background ingestion task, job tracking, safe retries & idempotency | **Completed (`37b3f5a`)** |
-| **6** | Hybrid Retrieval | PostgreSQL FTS (`GIN`), pgvector search, RRF fusion, optional cross-encoder reranker | **Completed (Pending Approval)** |
-| **7** | LLM Generation | `LLMProvider` interface, Gemini integration, untrusted-data prompt design, structured output | Pending |
+| **6** | Hybrid Retrieval | PostgreSQL FTS (`GIN`), pgvector search, RRF fusion, optional cross-encoder reranker | **Completed (`df8cbd8`)** |
+| **7** | LLM Generation | `LLMProvider` interface, Gemini integration, untrusted-data prompt design, structured output | **Completed (Pending Approval)** |
 | **8** | Citation Verification & Abstention | Deterministic provenance/quote checks, invalid citation rejection, evidence-based abstention | Pending |
 | **9** | Evaluation Framework | Answerable + unanswerable eval dataset, retrieval/citation/abstention/Ragas/latency metrics | Pending |
 | **10** | Streamlit Frontend | Document Library, Ask Documents (with citations/abstention), Evaluation Dashboard | Pending |

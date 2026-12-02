@@ -150,19 +150,25 @@ Records operational telemetry for Q&A requests without duplicating full chunk bo
 | Column | Type | Constraints | Notes |
 |---|---|---|---|
 | `id` | `UUID` | `PRIMARY KEY` | Query log UUID |
+| `request_id` | `VARCHAR(64)` | `NOT NULL` | Request correlation identifier |
 | `question` | `TEXT` | `NOT NULL` | User query string |
 | `document_ids` | `JSONB` | `NOT NULL, DEFAULT '[]'` | Scoped document UUIDs (empty = all completed docs) |
 | `retrieved_chunk_ids` | `JSONB` | `NOT NULL, DEFAULT '[]'` | Ordered list of retrieved chunk UUIDs |
-| `answer` | `TEXT` | `NOT NULL` | Final returned answer or abstention message |
-| `abstained` | `BOOLEAN` | `NOT NULL, DEFAULT false` | Whether system abstained |
-| `citations` | `JSONB` | `NOT NULL, DEFAULT '[]'` | Verified citations returned to user |
-| `invalid_citation_count` | `INTEGER` | `NOT NULL, DEFAULT 0` | Count of citations rejected by verification |
+| `answer` | `TEXT` | `NOT NULL, DEFAULT ''` | Generated answer or empty on upstream failure |
+| `abstained` | `BOOLEAN` | `NOT NULL, DEFAULT false` | Whether system marked insufficient evidence / abstained |
+| `citations` | `JSONB` | `NOT NULL, DEFAULT '[]'` | Evidence references (M7) / verified citations (M8) |
+| `invalid_citation_count` | `INTEGER` | `NOT NULL, DEFAULT 0` | Count of citations rejected by verification (M8) |
+| `provider` | `VARCHAR(50)` | `NOT NULL` | LLM provider identifier (`gemini`, `mock`) |
+| `model` | `VARCHAR(100)` | `NOT NULL` | Configured model identifier |
+| `status` | `VARCHAR(32)` | `NOT NULL, DEFAULT 'SUCCEEDED'` | `SUCCEEDED`, `INSUFFICIENT_EVIDENCE`, or `FAILED` |
+| `error_code` | `VARCHAR(64)` | `NULL` | Machine-readable error code when `status='FAILED'` |
 | `latency_ms` | `INTEGER` | `NOT NULL, CHECK (latency_ms >= 0)` | End-to-end query latency in ms |
 | `token_usage` | `JSONB` | `NULL` | `{prompt_tokens, completion_tokens, total_tokens, model}` |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL, DEFAULT now()` | UTC creation timestamp |
 
 **Indexes**:
 - `ix_query_logs_created_at`: `(created_at DESC)`
+- `ix_query_logs_request_id`: `(request_id)`
 
 ---
 

@@ -138,20 +138,19 @@ Answers a natural-language question grounded in completed uploaded documents.
   - `top_k`: optional integer (`1..20`, default from config).
   - `use_reranker`: optional boolean (default `false`).
 
-- **Response `200 OK`**:
+- **Response `200 OK` (Milestone 7 — Structured Grounded Generation; Milestone 8 adds deterministic `citations` verification & `abstention_reason`)**:
 ```json
 {
   "query_id": "a1b2c3d4-...",
   "question": "When can an employee start taking paid leave?",
+  "status": "ANSWERED",
   "answer": "Employees become eligible for paid leave after completing twelve months of continuous service.",
+  "sufficiency_explanation": "Directly supported by Section 4.2 of hr_policy_2026.pdf.",
   "abstained": false,
-  "abstention_reason": null,
-  "citations": [
+  "evidence_references": [
     {
       "document_id": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
-      "filename": "hr_policy_2026.pdf",
       "chunk_id": "9f8e7d6c-...",
-      "page_number": 3,
       "quoted_text": "Employees are eligible for paid leave after completing twelve months of continuous service."
     }
   ],
@@ -161,13 +160,19 @@ Answers a natural-language question grounded in completed uploaded documents.
       "document_id": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
       "filename": "hr_policy_2026.pdf",
       "page_number": 3,
+      "chunk_index": 0,
       "content": "Employees are eligible for paid leave after completing twelve months of continuous service.",
       "rrf_score": 0.0328
     }
   ],
   "metadata": {
+    "request_id": "corr-...",
+    "provider": "gemini",
+    "model": "gemini-2.5-flash",
     "latency_ms": 420,
-    "invalid_citation_count": 0,
+    "lexical_hit_count": 1,
+    "vector_hit_count": 1,
+    "reranked": false,
     "token_usage": {
       "prompt_tokens": 512,
       "completion_tokens": 48,
@@ -180,8 +185,10 @@ Answers a natural-language question grounded in completed uploaded documents.
 - **Error Responses**:
   - `404 Not Found` (`DOCUMENT_NOT_FOUND` when any requested UUID in non-empty `document_ids` does not exist; missing IDs included in `details`)
   - `400 Bad Request` (`DOCUMENT_NOT_READY` when one or more explicitly selected `document_ids` exist but are not `COMPLETED`, with non-ready IDs and statuses in `details`; or `NO_READY_DOCUMENTS` when `document_ids` is omitted/empty and zero `COMPLETED` documents exist)
-  - `422 Unprocessable Entity` (validation errors)
-  - `502 Bad Gateway` / `504 Gateway Timeout` (LLM provider failure/timeout)
+  - `422 Unprocessable Entity` (`VALIDATION_ERROR`)
+  - `502 Bad Gateway` (`LLM_PROVIDER_ERROR` or `LLM_OUTPUT_INVALID`)
+  - `503 Service Unavailable` (`LLM_CONFIG_ERROR` when `GEMINI_API_KEY` is missing or authentication fails)
+  - `504 Gateway Timeout` (`LLM_TIMEOUT` when upstream LLM call exceeds `LLM_TIMEOUT_SECONDS`)
 
 ### `GET /api/v1/chat/history`
 Returns recent query logs (`limit` default `20`, max `100`).

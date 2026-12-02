@@ -7,7 +7,7 @@ from typing import Annotated
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from app.core.constants import Environment, LogFormat
+from app.core.constants import Environment, LLMProviderName, LogFormat
 
 
 class Settings(BaseSettings):
@@ -68,6 +68,24 @@ class Settings(BaseSettings):
         default="cross-encoder/ms-marco-MiniLM-L-6-v2",
         min_length=1,
     )
+
+    llm_provider: LLMProviderName = Field(default=LLMProviderName.GEMINI)
+    gemini_api_key: SecretStr | None = Field(default=None)
+    gemini_model: str = Field(default="gemini-2.5-flash", min_length=1)
+    llm_temperature: Annotated[float, Field(ge=0.0, le=2.0)] = 0.0
+    llm_max_output_tokens: Annotated[int, Field(ge=64, le=8192)] = 1024
+    llm_timeout_seconds: Annotated[float, Field(gt=0.0, le=300.0)] = 30.0
+
+    @field_validator("gemini_api_key")
+    @classmethod
+    def normalize_gemini_api_key(cls, value: SecretStr | None) -> SecretStr | None:
+        """Treat blank API key strings as unset so missing credentials fail clearly."""
+        if value is None:
+            return None
+        stripped = value.get_secret_value().strip()
+        if not stripped:
+            return None
+        return SecretStr(stripped)
 
     @field_validator("redis_url")
     @classmethod

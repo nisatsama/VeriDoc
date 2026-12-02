@@ -1,17 +1,36 @@
 # Progress Log — VeriDoc
 
 ## Current Status
-- **Active Phase**: Milestone 6 Complete (Awaiting Approval for Milestone 7)
+- **Active Phase**: Milestone 7 Complete (Awaiting Approval for Milestone 8)
 - **Branch**: `main`
-- **Implemented Code**: Foundation package (`app/`), Alembic migrations (`0001`, `0002` HNSW), SQLAlchemy ORM models, Document Management API (`/api/v1/documents`), PyMuPDF parser, structure-aware chunker, `BAAI/bge-small-en-v1.5` embedder, repositories, `IngestionPipeline`, `IngestionService`, Redis/ARQ worker (`app/workers/`), hybrid retrieval (`app/retrieval/` + `RetrievalService`), and unit + integration tests (`tests/`).
+- **Implemented Code**: Foundation package (`app/`), Alembic migrations (`0001`, `0002` HNSW, `0003` `query_logs`), SQLAlchemy ORM models, Document Management API (`/api/v1/documents`), PyMuPDF parser, structure-aware chunker, `BAAI/bge-small-en-v1.5` embedder, repositories (`DocumentRepository`, `ChunkRepository`, `IngestionJobRepository`, `QueryRepository`), `IngestionPipeline`, `IngestionService`, Redis/ARQ worker (`app/workers/`), hybrid retrieval (`app/retrieval/` + `RetrievalService`), grounded LLM layer (`app/llm/`, `GenerationService`, `POST /api/v1/chat/query`), and unit + integration tests (`tests/`).
 
 ---
 
 ## Milestone History
 
-### Milestone 6 — Hybrid Retrieval
-- **Status**: Completed (Awaiting Approval for Milestone 7)
+### Milestone 7 — LLM Generation
+- **Status**: Completed (Awaiting Approval for Milestone 8)
 - **Date**: 2026-12-02
+- **Summary**:
+  - Pinned `google-genai==2.8.0` in `pyproject.toml` and installed into the Python 3.12 `.venv`.
+  - Added LLM settings (`llm_provider`, `gemini_api_key`, `gemini_model`, `llm_temperature`, `llm_max_output_tokens`, `llm_timeout_seconds`) in `app/core/config.py`, `.env.example`, and `docker-compose.yml`, plus `LLM_CONFIG_ERROR`, `LLM_PROVIDER_ERROR`, `LLM_TIMEOUT`, and `LLM_OUTPUT_INVALID` error codes/exceptions in `app/core/`.
+  - Implemented `QueryLog` ORM model (`app/db/models/query_log.py`), Alembic migration `0003_add_query_logs_table` (`migrations/versions/0003_add_query_logs_table.py`), and `QueryRepository` (`app/repositories/query_repository.py`).
+  - Implemented vendor-agnostic `LLMProvider` (`app/llm/provider.py`), Gemini SDK backend (`GeminiLLMProvider` in `app/llm/providers/gemini.py`), offline deterministic `MockLLMProvider` (`app/llm/providers/mock.py`), untrusted-data delimited prompt builders (`app/llm/prompts.py`), and strict Pydantic v2 structured JSON output validation (`app/llm/output_parser.py`).
+  - Implemented `GenerationService` (`app/services/generation_service.py`), chat Pydantic schemas (`app/schemas/chat.py`), dependency wiring (`app/api/dependencies.py`), and `POST /api/v1/chat/query` (`app/api/v1/chat.py`) with `X-Request-ID` correlation, token/latency logging, and safe error handling without silent mock fallback or secret leakage.
+  - Added unit tests (`tests/unit/test_llm.py`), updated migration tests (`tests/integration/test_migrations.py`), and added live PostgreSQL + pgvector chat integration tests (`tests/integration/test_chat_query.py`).
+- **Tests & Checks Run**:
+  - `alembic upgrade head`: applied `0003_add_query_logs_table` cleanly on local Docker PostgreSQL (`localhost:5434`).
+  - `pytest`: 88 passed, 0 failed, 0 skipped (68 unit tests + 20 live PostgreSQL/pgvector/Redis integration tests, using mocked/stubbed LLM calls without requiring a live API key).
+  - `ruff check app tests migrations` and `ruff format --check app tests migrations`: passed cleanly across 87 files.
+- **Known Limitations / Notes**:
+  - Deterministic citation provenance verification against database metadata/chunk text and final abstention policy remain deferred to Milestone 8.
+  - `MockLLMProvider` is strictly for automated tests or explicit `LLM_PROVIDER=mock`; `LLM_PROVIDER=gemini` with a missing or invalid `GEMINI_API_KEY` fails explicitly (`503 LLM_CONFIG_ERROR`).
+
+### Milestone 6 — Hybrid Retrieval
+- **Status**: Completed (Pushed to `origin/main`)
+- **Date**: 2026-12-02
+- **Commit**: `df8cbd886b3d7f3f15532fddb7f037e7253e3edc` (`df8cbd8`)
 - **Summary**:
   - Added retrieval settings (`retrieval_top_k=5`, `retrieval_candidate_k=20`, `retrieval_rrf_k=60`, `reranker_enabled=false`, `reranker_model_name`) and `DOCUMENT_NOT_READY` / `NO_READY_DOCUMENTS` error codes in `app/core/`.
   - Extended `DocumentRepository` with `get_by_ids` and `count_by_status` for ADR-011 document-scope validation.

@@ -178,6 +178,78 @@ class EmbeddingError(VeriDocError):
         )
 
 
+class LLMConfigurationError(VeriDocError):
+    """Raised when the configured LLM provider is missing required configuration."""
+
+    def __init__(
+        self,
+        message: str = "LLM provider configuration is incomplete or invalid.",
+        *,
+        code: str = ErrorCode.LLM_CONFIG_ERROR,
+        details: Any = None,
+    ) -> None:
+        super().__init__(
+            message,
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            code=code,
+            details=details,
+        )
+
+
+class LLMProviderError(VeriDocError):
+    """Raised when an upstream LLM provider call fails."""
+
+    def __init__(
+        self,
+        message: str = "Upstream LLM provider request failed.",
+        *,
+        code: str = ErrorCode.LLM_PROVIDER_ERROR,
+        details: Any = None,
+    ) -> None:
+        super().__init__(
+            message,
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            code=code,
+            details=details,
+        )
+
+
+class LLMTimeoutError(VeriDocError):
+    """Raised when an upstream LLM provider call exceeds the configured timeout."""
+
+    def __init__(
+        self,
+        message: str = "LLM provider request timed out.",
+        *,
+        code: str = ErrorCode.LLM_TIMEOUT,
+        details: Any = None,
+    ) -> None:
+        super().__init__(
+            message,
+            status_code=status.HTTP_504_GATEWAY_TIMEOUT,
+            code=code,
+            details=details,
+        )
+
+
+class LLMOutputValidationError(VeriDocError):
+    """Raised when structured output from the LLM fails strict schema validation."""
+
+    def __init__(
+        self,
+        message: str = "LLM returned invalid or malformed structured output.",
+        *,
+        code: str = ErrorCode.LLM_OUTPUT_INVALID,
+        details: Any = None,
+    ) -> None:
+        super().__init__(
+            message,
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            code=code,
+            details=details,
+        )
+
+
 def _error_json_response(
     *,
     status_code: int,

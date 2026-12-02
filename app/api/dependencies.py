@@ -9,9 +9,18 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from app.core.config import Settings, get_settings
 from app.db.session import check_database_health
+from app.ingestion.embeddings import EmbeddingProvider, SentenceTransformerEmbedder
+from app.llm.provider import LLMProvider, build_llm_provider
+from app.repositories.chunk_repository import ChunkRepository
 from app.repositories.document_repository import DocumentRepository
+from app.repositories.query_repository import QueryRepository
+from app.retrieval.keyword_search import PostgresLexicalSearcher
+from app.retrieval.reranker import CrossEncoderReranker, RerankerProtocol
+from app.retrieval.vector_search import PgVectorSearcher
 from app.services.document_service import DocumentService
+from app.services.generation_service import GenerationService
 from app.services.ingestion_service import IngestionQueueProtocol
+from app.services.retrieval_service import RetrievalService
 from app.workers.queue import ArqIngestionQueue, check_redis_health
 
 
@@ -73,3 +82,74 @@ def get_document_service(
     """Construct a request-scoped DocumentService with repository, settings, and queue."""
     repository = DocumentRepository(session=session)
     return DocumentService(repository=repository, settings=settings, queue=queue)
+
+
+def get_embedder(
+    request: Request,
+    settings: Annotated[Settings, Depends(get_app_settings)],
+) -> EmbeddingProvider:
+    """Return a lazily cached application-scoped EmbeddingProvider."""
+    cached: EmbeddingProvider | None = getattr(request.app.state, "embedder", None)
+    if cached is not None:
+        return cached
+    embedder = SentenceTransformerEmbedder.from_settings(settings)
+    request.app.state.embedder = embedder
+    return embedder
+
+
+def get_reranker(
+    request: Request,
+    settings: Annotated[Settings, Depends(get_app_settings)],
+) -> RerankerProtocol | None:
+    """Return a lazily cached CrossEncoderReranker only when reranking is enabled."""
+    if not settings.reranker_enabled:
+        return None
+    cached: RerankerProtocol | None = getattr(request.app.state, "reranker", None)
+    if cached is not None:
+        return cached
+    reranker = CrossEncoderReranker(model_name=settings.reranker_model_name)
+    request.app.state.reranker = reranker
+    return reranker
+
+
+def get_retrieval_service(
+    session: Annotated[AsyncSession, Depends(get_db)],
+    settings: Annotated[Settings, Depends(get_app_settings)],
+    embedder: Annotated[EmbeddingProvider, Depends(get_embedder)],
+    reranker: Annotated[RerankerProtocol | None, Depends(get_reranker)],
+) -> RetrievalService:
+    """Construct a request-scoped RetrievalService using lexical + pgvector search."""
+    doc_repo = DocumentRepository(session=session)
+    chunk_repo = ChunkRepository(session=session)
+    lexical_searcher = PostgresLexicalSearcher(session=session)
+    vector_searcher = PgVectorSearcher(chunk_repository=chunk_repo, embedder=embedder)
+    return RetrievalService(
+        document_repository=doc_repo,
+        lexical_searcher=lexical_searcher,
+        vector_searcher=vector_searcher,
+        settings=settings,
+        reranker=reranker,
+    )
+
+
+def get_llm_provider(
+    settings: Annotated[Settings, Depends(get_app_settings)],
+) -> LLMProvider:
+    """Instantiate the configured LLMProvider from settings."""
+    return build_llm_provider(settings)
+
+
+def get_generation_service(
+    session: Annotated[AsyncSession, Depends(get_db)],
+    settings: Annotated[Settings, Depends(get_app_settings)],
+    retrieval_service: Annotated[RetrievalService, Depends(get_retrieval_service)],
+    llm_provider: Annotated[LLMProvider, Depends(get_llm_provider)],
+) -> GenerationService:
+    """Construct a request-scoped GenerationService with retrieval, LLM, and query logging."""
+    query_repo = QueryRepository(session=session)
+    return GenerationService(
+        retrieval_service=retrieval_service,
+        llm_provider=llm_provider,
+        query_repository=query_repo,
+        settings=settings,
+    )

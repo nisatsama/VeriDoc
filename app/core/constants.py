@@ -41,11 +41,37 @@ class ErrorCode(StrEnum):
     QUEUE_UNAVAILABLE = "QUEUE_UNAVAILABLE"
     DOCUMENT_NOT_READY = "DOCUMENT_NOT_READY"
     NO_READY_DOCUMENTS = "NO_READY_DOCUMENTS"
+    LLM_CONFIG_ERROR = "LLM_CONFIG_ERROR"
+    LLM_PROVIDER_ERROR = "LLM_PROVIDER_ERROR"
+    LLM_TIMEOUT = "LLM_TIMEOUT"
+    LLM_OUTPUT_INVALID = "LLM_OUTPUT_INVALID"
 
 
 PDF_MAGIC_BYTES = b"%PDF-"
 ALLOWED_PDF_EXTENSIONS = (".pdf",)
 ALLOWED_PDF_CONTENT_TYPES = ("application/pdf",)
+
+
+class LLMProviderName(StrEnum):
+    """Supported LLM provider backends."""
+
+    GEMINI = "gemini"
+    MOCK = "mock"
+
+
+class AnswerStatus(StrEnum):
+    """Structured generation status returned by the LLM."""
+
+    ANSWERED = "ANSWERED"
+    INSUFFICIENT_EVIDENCE = "INSUFFICIENT_EVIDENCE"
+
+
+class QueryLogStatus(StrEnum):
+    """Lifecycle outcome recorded in query_logs."""
+
+    SUCCEEDED = "SUCCEEDED"
+    INSUFFICIENT_EVIDENCE = "INSUFFICIENT_EVIDENCE"
+    FAILED = "FAILED"
 
 
 class DocumentStatus(StrEnum):

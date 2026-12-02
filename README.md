@@ -3,7 +3,7 @@
 **AI-Powered Document Intelligence & Trustworthy Retrieval-Augmented Generation (RAG) Platform**
 
 > [!NOTE]
-> **Project Status**: Milestone 6 (Hybrid Retrieval) is complete. Implementation follows an incremental, milestone-gated roadmap tracked in [docs/PROGRESS.md](docs/PROGRESS.md).
+> **Project Status**: Milestone 7 (LLM Generation) is complete. Implementation follows an incremental, milestone-gated roadmap tracked in [docs/PROGRESS.md](docs/PROGRESS.md).
 
 VeriDoc is an asynchronous, citation-enforced document intelligence platform that combines PostgreSQL full-text search, `pgvector` semantic retrieval, Reciprocal Rank Fusion (RRF), structured LLM generation, deterministic citation verification, evidence-based abstention, and automated evaluation to answer questions reliably from uploaded PDF documents.
 
@@ -105,7 +105,10 @@ docker compose up --build
 ### Embedding Configuration (`BAAI/bge-small-en-v1.5`)
 - `EMBEDDING_MODEL_NAME=BAAI/bge-small-en-v1.5` (384-dimensional normalized vectors, `EMBEDDING_DIMENSION=384`).
 - `EMBEDDING_QUERY_INSTRUCTION="Represent this sentence for searching relevant passages: "` applies BAAI's asymmetric retrieval prompt to queries while keeping passage embeddings unprefixed.
-- Note: On Windows hosts, `torch` CPU wheels should be installed via `--index-url https://download.pytorch.org/whl/cpu` (already automated in `Dockerfile`) before `pip install -e ".[dev]"` to avoid pulling multi-gigabyte CUDA binaries.
+### LLM Generation Configuration (Gemini)
+- Configure `LLM_PROVIDER=gemini`, `GEMINI_API_KEY=<your-api-key>`, and `GEMINI_MODEL=gemini-2.5-flash` in `.env` (never commit `.env` or API keys).
+- `POST /api/v1/chat/query` orchestrates hybrid retrieval, untrusted-data prompt framing, Gemini structured JSON generation via `google-genai`, and `query_logs` telemetry persistence; if `GEMINI_API_KEY` is missing, the endpoint fails cleanly with `503 LLM_CONFIG_ERROR` rather than silently falling back to a mock response.
+- Automated tests use `MockLLMProvider` behind the `LLMProvider` interface so CI and local `pytest` runs require no live API key.
 
 ---
 

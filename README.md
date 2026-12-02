@@ -3,7 +3,7 @@
 **AI-Powered Document Intelligence & Trustworthy Retrieval-Augmented Generation (RAG) Platform**
 
 > [!NOTE]
-> **Project Status**: Milestone 5 (Asynchronous Ingestion) is complete. Implementation follows an incremental, milestone-gated roadmap tracked in [docs/PROGRESS.md](docs/PROGRESS.md).
+> **Project Status**: Milestone 6 (Hybrid Retrieval) is complete. Implementation follows an incremental, milestone-gated roadmap tracked in [docs/PROGRESS.md](docs/PROGRESS.md).
 
 VeriDoc is an asynchronous, citation-enforced document intelligence platform that combines PostgreSQL full-text search, `pgvector` semantic retrieval, Reciprocal Rank Fusion (RRF), structured LLM generation, deterministic citation verification, evidence-based abstention, and automated evaluation to answer questions reliably from uploaded PDF documents.
 

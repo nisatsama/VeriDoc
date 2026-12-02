@@ -60,6 +60,15 @@ class Settings(BaseSettings):
     ingestion_retry_delay_seconds: Annotated[int, Field(ge=1, le=300)] = 5
     ingestion_stale_timeout_seconds: Annotated[int, Field(ge=30, le=86400)] = 600
 
+    retrieval_top_k: Annotated[int, Field(ge=1, le=50)] = 5
+    retrieval_candidate_k: Annotated[int, Field(ge=1, le=100)] = 20
+    retrieval_rrf_k: Annotated[int, Field(ge=1, le=1000)] = 60
+    reranker_enabled: bool = Field(default=False)
+    reranker_model_name: str = Field(
+        default="cross-encoder/ms-marco-MiniLM-L-6-v2",
+        min_length=1,
+    )
+
     @field_validator("redis_url")
     @classmethod
     def validate_redis_url(cls, value: SecretStr) -> SecretStr:

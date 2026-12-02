@@ -1,5 +1,6 @@
 """Data access repository for documents and initial ingestion jobs."""
 
+from collections.abc import Sequence
 from uuid import UUID
 
 from sqlalchemy import func, select
@@ -21,6 +22,18 @@ class DocumentRepository:
         stmt = select(Document).where(Document.id == document_id)
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
+
+    async def get_by_ids(self, document_ids: Sequence[UUID]) -> list[Document]:
+        """Fetch documents matching any UUID in document_ids."""
+        if not document_ids:
+            return []
+        stmt = select(Document).where(Document.id.in_(list(document_ids)))
+        return list((await self._session.execute(stmt)).scalars().all())
+
+    async def count_by_status(self, status: DocumentStatus) -> int:
+        """Count documents currently in the given status."""
+        stmt = select(func.count(Document.id)).where(Document.status == status.value)
+        return int((await self._session.execute(stmt)).scalar_one())
 
     async def get_by_checksum(self, checksum: str) -> Document | None:
         """Fetch a document matching a SHA-256 checksum."""

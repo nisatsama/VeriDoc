@@ -1,17 +1,35 @@
 # Progress Log — VeriDoc
 
 ## Current Status
-- **Active Phase**: Milestone 5 Complete (Awaiting Approval for Milestone 6)
+- **Active Phase**: Milestone 6 Complete (Awaiting Approval for Milestone 7)
 - **Branch**: `main`
-- **Implemented Code**: Foundation package (`app/`), Alembic migrations (`0001`, `0002` HNSW), SQLAlchemy ORM models, Document Management API (`/api/v1/documents`), PyMuPDF parser, structure-aware chunker, `BAAI/bge-small-en-v1.5` embedder, `ChunkRepository`, `IngestionPipeline`, `IngestionJobRepository`, `IngestionService`, Redis/ARQ worker (`app/workers/`), and unit + integration tests (`tests/`).
+- **Implemented Code**: Foundation package (`app/`), Alembic migrations (`0001`, `0002` HNSW), SQLAlchemy ORM models, Document Management API (`/api/v1/documents`), PyMuPDF parser, structure-aware chunker, `BAAI/bge-small-en-v1.5` embedder, repositories, `IngestionPipeline`, `IngestionService`, Redis/ARQ worker (`app/workers/`), hybrid retrieval (`app/retrieval/` + `RetrievalService`), and unit + integration tests (`tests/`).
 
 ---
 
 ## Milestone History
 
-### Milestone 5 — Asynchronous Ingestion
-- **Status**: Completed (Awaiting Approval for Milestone 6)
+### Milestone 6 — Hybrid Retrieval
+- **Status**: Completed (Awaiting Approval for Milestone 7)
 - **Date**: 2026-12-02
+- **Summary**:
+  - Added retrieval settings (`retrieval_top_k=5`, `retrieval_candidate_k=20`, `retrieval_rrf_k=60`, `reranker_enabled=false`, `reranker_model_name`) and `DOCUMENT_NOT_READY` / `NO_READY_DOCUMENTS` error codes in `app/core/`.
+  - Extended `DocumentRepository` with `get_by_ids` and `count_by_status` for ADR-011 document-scope validation.
+  - Implemented PostgreSQL lexical retrieval (`PostgresLexicalSearcher` in `app/retrieval/keyword_search.py`) combining `search_vector` (`GIN`) `websearch_to_tsquery` OR + strict phrase ranking with escaped `ILIKE`/`LIKE` exact-identifier boosts (`HR-2026-014`, `4.2.1`, `DOCUMENT_NOT_FOUND`, `/api/v1/documents/upload`, `hr_policy_2026.pdf`).
+  - Implemented semantic retrieval (`PgVectorSearcher` in `app/retrieval/vector_search.py`), deterministic Reciprocal Rank Fusion (`reciprocal_rank_fusion` in `app/retrieval/fusion.py`), optional disabled-by-default reranker interface (`RerankerProtocol`, `NoOpReranker`, `CrossEncoderReranker` in `app/retrieval/reranker.py`), and `RetrievalService` (`app/services/retrieval_service.py`).
+  - Confirmed no new Alembic migration was required (`search_vector` GIN and `embedding` HNSW indexes already exist from `0001` and `0002`).
+  - Added unit tests (`tests/unit/test_retrieval.py`) and live PostgreSQL FTS + `pgvector` integration tests (`tests/integration/test_hybrid_retrieval.py`).
+- **Tests & Checks Run**:
+  - `pytest`: 68 passed, 0 failed, 0 skipped (50 unit tests + 18 live PostgreSQL/Redis integration tests, including exact-identifier vs. paraphrase retrieval and cached `BAAI/bge-small-en-v1.5` hybrid queries).
+  - `ruff check app tests migrations` and `ruff format --check app tests migrations`: passed.
+- **Known Limitations / Notes**:
+  - `CrossEncoderReranker` remains disabled by default (`reranker_enabled=false`) and unbenchmarked until Milestone 9 evaluation metrics are collected.
+  - LLM generation, grounded prompts, citations, abstention, and `/api/v1/chat/query` are scheduled for Milestones 7–8.
+
+### Milestone 5 — Asynchronous Ingestion
+- **Status**: Completed (Pushed to `origin/main`)
+- **Date**: 2026-12-02
+- **Commit**: `37b3f5a5b96e7a915b741f3822ce04139cc442fb` (`37b3f5a`)
 - **Summary**:
   - Added `arq==0.28.0` and `redis==5.3.1` to `pyproject.toml` and installed into `.venv`.
   - Updated `docker-compose.yml` to add `redis` (`redis:7-alpine`) and `worker` (`arq app.workers.worker.WorkerSettings` with `arq --check` healthcheck, shared `veridoc_storage`, and `veridoc_hf_cache`), and updated `Dockerfile` (`HF_HOME=/app/.cache/huggingface`).
@@ -124,7 +142,6 @@
 ---
 
 ## Remaining Milestones
-- Milestone 6: Hybrid Retrieval
 - Milestone 7: LLM Generation
 - Milestone 8: Citation Verification and Abstention
 - Milestone 9: Evaluation Framework

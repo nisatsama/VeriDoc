@@ -28,11 +28,13 @@ tests/
 │   ├── test_health.py
 │   ├── test_ingestion_service.py
 │   ├── test_logging.py
-│   └── test_pdf_parser.py
+│   ├── test_pdf_parser.py
+│   └── test_retrieval.py
 └── integration/         # PostgreSQL + pgvector, Redis/ARQ, Alembic, and repository/API tests
     ├── conftest.py
     ├── test_async_ingestion.py
     ├── test_documents_api.py
+    ├── test_hybrid_retrieval.py
     ├── test_migrations.py
     └── test_vector_storage.py
 ```

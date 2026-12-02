@@ -1,17 +1,37 @@
 # Progress Log — VeriDoc
 
 ## Current Status
-- **Active Phase**: Milestone 4 Complete (Awaiting Approval for Milestone 5)
+- **Active Phase**: Milestone 5 Complete (Awaiting Approval for Milestone 6)
 - **Branch**: `main`
-- **Implemented Code**: Foundation package (`app/`), Alembic migrations (`0001`, `0002` HNSW), SQLAlchemy ORM models, Document Management API (`/api/v1/documents`), PyMuPDF parser, structure-aware chunker, `BAAI/bge-small-en-v1.5` embedder (`app/ingestion/embeddings.py`), `ChunkRepository` (`app/repositories/chunk_repository.py`), and unit + integration tests (`tests/`).
+- **Implemented Code**: Foundation package (`app/`), Alembic migrations (`0001`, `0002` HNSW), SQLAlchemy ORM models, Document Management API (`/api/v1/documents`), PyMuPDF parser, structure-aware chunker, `BAAI/bge-small-en-v1.5` embedder, `ChunkRepository`, `IngestionPipeline`, `IngestionJobRepository`, `IngestionService`, Redis/ARQ worker (`app/workers/`), and unit + integration tests (`tests/`).
 
 ---
 
 ## Milestone History
 
-### Milestone 4 — Embeddings and Vector Storage
-- **Status**: Completed (Awaiting Approval for Milestone 5)
+### Milestone 5 — Asynchronous Ingestion
+- **Status**: Completed (Awaiting Approval for Milestone 6)
 - **Date**: 2026-12-02
+- **Summary**:
+  - Added `arq==0.28.0` and `redis==5.3.1` to `pyproject.toml` and installed into `.venv`.
+  - Updated `docker-compose.yml` to add `redis` (`redis:7-alpine`) and `worker` (`arq app.workers.worker.WorkerSettings` with `arq --check` healthcheck, shared `veridoc_storage`, and `veridoc_hf_cache`), and updated `Dockerfile` (`HF_HOME=/app/.cache/huggingface`).
+  - Extracted filename sanitization and path-traversal guards into `app/core/security.py` to keep service dependencies acyclic.
+  - Implemented `IngestionPipeline` (`app/ingestion/pipeline.py`), `IngestionJobRepository` (`app/repositories/ingestion_repository.py`), `IngestionService` (`app/services/ingestion_service.py`), and `app/workers/` (`queue.py`, `tasks.py`, `worker.py`).
+  - Wired `POST /api/v1/documents/upload` to Redis/ARQ enqueueing (with DB + file rollback and `503 QUEUE_UNAVAILABLE` on enqueue failure) and `GET /health` to live PostgreSQL + Redis probes.
+  - Implemented row-locked (`SELECT ... FOR UPDATE`) `QUEUED -> PROCESSING -> COMPLETED / FAILED` transitions, duplicate-execution guards, retryable vs. deterministic error classification with sanitized error messages, orphaned-chunk cleanup on failure/mid-flight deletion, and stale `PROCESSING` job recovery.
+- **Tests & Checks Run**:
+  - `docker compose up --build -d`: `veridoc-api`, `veridoc-worker`, `veridoc-postgres`, and `veridoc-redis` all healthy; `GET /health` returned `200` (`database=ok`, `redis=ok`).
+  - Live Docker end-to-end smoke check: uploaded PDF -> `202 QUEUED` -> worker processed with `BAAI/bge-small-en-v1.5` -> `COMPLETED` (`attempts=1`, `page_count=1`, `chunk_count=1`) -> deleted cleanly (`total=0`).
+  - `pytest`: 60 passed, 0 failed, 0 skipped (44 unit tests + 16 integration tests against live PostgreSQL `veridoc_test` and live Redis DB `15`).
+  - `ruff check app tests migrations` and `ruff format --check app tests migrations`: passed.
+- **Known Limitations / Notes**:
+  - Worker cold-start on an empty `veridoc_hf_cache` volume downloads `BAAI/bge-small-en-v1.5` from Hugging Face Hub on the first ingested document (~100s on initial run; cached thereafter).
+  - Hybrid retrieval (FTS + `pgvector` + RRF) and LLM generation remain scheduled for Milestones 6–7.
+
+### Milestone 4 — Embeddings and Vector Storage
+- **Status**: Completed (Pushed to `origin/main`)
+- **Date**: 2026-12-02
+- **Commit**: `41f99acf2eb8fd61ca66e2ad906cc6e72778f674` (`41f99ac`)
 - **Summary**:
   - Added `sentence-transformers==5.1.2` and `torch==2.15.0` (CPU wheel in `.venv` and `Dockerfile`) to `pyproject.toml`.
   - Implemented `EmbeddingProvider`, `l2_normalize`, and lazy-loaded `SentenceTransformerEmbedder` (`app/ingestion/embeddings.py`) generating 384-dim L2-normalized vectors for `BAAI/bge-small-en-v1.5` with configurable BGE query instruction prefix and shape/norm validation.
@@ -104,7 +124,6 @@
 ---
 
 ## Remaining Milestones
-- Milestone 5: Asynchronous Ingestion
 - Milestone 6: Hybrid Retrieval
 - Milestone 7: LLM Generation
 - Milestone 8: Citation Verification and Abstention

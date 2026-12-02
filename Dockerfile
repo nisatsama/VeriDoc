@@ -2,7 +2,8 @@ FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PIP_NO_CACHE_DIR=1
+    PIP_NO_CACHE_DIR=1 \
+    HF_HOME=/app/.cache/huggingface
 
 WORKDIR /app
 
@@ -16,7 +17,8 @@ COPY app ./app
 RUN pip install --upgrade pip \
     && pip install --index-url https://download.pytorch.org/whl/cpu torch==2.15.0 \
     && pip install . \
-    && mkdir -p /app/storage && chown -R veridoc:veridoc /app/storage
+    && mkdir -p /app/storage /app/.cache/huggingface \
+    && chown -R veridoc:veridoc /app/storage /app/.cache
 
 USER veridoc
 

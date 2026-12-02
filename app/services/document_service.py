@@ -3,9 +3,7 @@
 import asyncio
 import hashlib
 import logging
-import re
 import uuid
-from pathlib import Path
 from uuid import UUID
 
 from fastapi import UploadFile
@@ -25,7 +23,9 @@ from app.core.exceptions import (
     ConflictError,
     NotFoundError,
     PayloadTooLargeError,
+    ServiceUnavailableError,
 )
+from app.core.security import resolve_safe_storage_path, sanitize_filename
 from app.db.models.document import Document
 from app.db.models.ingestion_job import IngestionJob
 from app.repositories.document_repository import DocumentRepository
@@ -35,31 +35,11 @@ from app.schemas.document import (
     DocumentUploadResponse,
 )
 from app.schemas.ingestion import DocumentStatusResponse
+from app.services.ingestion_service import IngestionQueueProtocol
 
 logger = logging.getLogger(__name__)
 
-_CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]")
 _READ_CHUNK_BYTES = 64 * 1024
-
-
-def sanitize_filename(raw_filename: str | None) -> str:
-    """Strip directory components and control characters from a client filename."""
-    if not raw_filename:
-        return "document.pdf"
-    base_name = Path(raw_filename.replace("\\", "/")).name
-    cleaned = _CONTROL_CHARS_RE.sub("", base_name).strip()
-    if not cleaned:
-        return "document.pdf"
-    return cleaned[:255]
-
-
-def resolve_safe_storage_path(storage_root: Path, storage_key: str) -> Path:
-    """Resolve a storage key inside storage_root while blocking path traversal."""
-    root_resolved = storage_root.resolve()
-    candidate = (root_resolved / storage_key).resolve()
-    if not candidate.is_relative_to(root_resolved) or candidate == root_resolved:
-        raise BadRequestError("Invalid storage key path.", code=ErrorCode.BAD_REQUEST)
-    return candidate
 
 
 async def read_and_validate_pdf(
@@ -111,14 +91,20 @@ async def read_and_validate_pdf(
 
 
 class DocumentService:
-    """Coordinates document validation, file storage, and repository persistence."""
+    """Coordinates document validation, file storage, persistence, and job enqueueing."""
 
-    def __init__(self, repository: DocumentRepository, settings: Settings) -> None:
+    def __init__(
+        self,
+        repository: DocumentRepository,
+        settings: Settings,
+        queue: IngestionQueueProtocol | None = None,
+    ) -> None:
         self._repository = repository
         self._settings = settings
+        self._queue = queue
 
     async def upload_document(self, upload: UploadFile) -> DocumentUploadResponse:
-        """Validate, deduplicate, store, and record a PDF in QUEUED state."""
+        """Validate, deduplicate, store, persist QUEUED rows, and enqueue ingestion."""
         safe_name, data, checksum, content_type = await read_and_validate_pdf(
             upload,
             max_size_bytes=self._settings.max_upload_size_bytes,
@@ -130,6 +116,12 @@ class DocumentService:
                 "A document with identical content already exists.",
                 code=ErrorCode.DUPLICATE_DOCUMENT,
                 details={"existing_document_id": str(existing.id)},
+            )
+
+        if self._queue is None:
+            raise ServiceUnavailableError(
+                "Ingestion queue is temporarily unavailable. Please retry upload.",
+                code=ErrorCode.QUEUE_UNAVAILABLE,
             )
 
         document_id = uuid.uuid4()
@@ -175,8 +167,35 @@ class DocumentService:
             await asyncio.to_thread(target_path.unlink, missing_ok=True)
             raise
 
+        try:
+            await self._queue.enqueue_document_ingestion(saved_doc.id, saved_job.id)
+        except Exception as exc:
+            logger.error(
+                "Failed to enqueue document ingestion job; rolling back upload",
+                extra={
+                    "document_id": str(saved_doc.id),
+                    "job_id": str(saved_job.id),
+                    "error_type": type(exc).__name__,
+                },
+            )
+            try:
+                await self._repository.delete_document(saved_doc)
+            except Exception as cleanup_exc:
+                logger.error(
+                    "Failed to roll back database records after enqueue failure",
+                    extra={
+                        "document_id": str(saved_doc.id),
+                        "error_type": type(cleanup_exc).__name__,
+                    },
+                )
+            await asyncio.to_thread(target_path.unlink, missing_ok=True)
+            raise ServiceUnavailableError(
+                "Ingestion queue is temporarily unavailable. Please retry upload.",
+                code=ErrorCode.QUEUE_UNAVAILABLE,
+            ) from exc
+
         logger.info(
-            "Document uploaded and queued",
+            "Document uploaded and enqueued",
             extra={
                 "document_id": str(saved_doc.id),
                 "job_id": str(saved_job.id),

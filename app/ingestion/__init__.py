@@ -1,4 +1,4 @@
-"""Document ingestion pipeline components (PDF parsing, chunking, and embeddings)."""
+"""Document ingestion pipeline components (PDF parsing, chunking, embeddings, pipeline)."""
 
 from app.ingestion.chunker import DocumentChunkData, StructureAwareChunker
 from app.ingestion.embeddings import (
@@ -12,10 +12,13 @@ from app.ingestion.pdf_parser import (
     PyMuPDFParser,
     normalize_extracted_text,
 )
+from app.ingestion.pipeline import IngestionPipeline, IngestionPipelineResult
 
 __all__ = [
     "DocumentChunkData",
     "EmbeddingProvider",
+    "IngestionPipeline",
+    "IngestionPipelineResult",
     "ParsedDocument",
     "ParsedPage",
     "PyMuPDFParser",

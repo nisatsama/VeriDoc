@@ -3,11 +3,13 @@
 import os
 from collections.abc import AsyncGenerator, Generator
 from pathlib import Path
+from uuid import UUID
 
 import asyncpg
 import pytest
 from alembic import command
 from alembic.config import Config
+from app.api.dependencies import get_ingestion_queue, get_redis_health_status
 from app.core.config import Settings
 from app.core.constants import Environment, LogFormat
 from app.main import create_app
@@ -110,13 +112,42 @@ def integration_settings(integration_db_url: str, tmp_path: Path) -> Settings:
     )
 
 
+class FakeIngestionQueue:
+    """In-memory ingestion queue stub for isolated Document API CRUD tests."""
+
+    def __init__(self) -> None:
+        self.enqueued: list[tuple[UUID, UUID]] = []
+
+    async def enqueue_document_ingestion(
+        self,
+        document_id: UUID,
+        job_id: UUID,
+    ) -> str | None:
+        self.enqueued.append((document_id, job_id))
+        return f"ingest:{job_id}"
+
+
+@pytest.fixture
+def fake_queue() -> FakeIngestionQueue:
+    """Provide an isolated FakeIngestionQueue per test."""
+    return FakeIngestionQueue()
+
+
 @pytest.fixture
 def integration_app(
     integration_settings: Settings,
     db_engine: AsyncEngine,  # noqa: ARG001
+    fake_queue: FakeIngestionQueue,
 ) -> FastAPI:
-    """Create FastAPI app configured for integration tests."""
-    return create_app(settings=integration_settings)
+    """Create FastAPI app configured for isolated integration tests."""
+    application = create_app(settings=integration_settings)
+
+    async def _redis_ok() -> bool:
+        return True
+
+    application.dependency_overrides[get_redis_health_status] = _redis_ok
+    application.dependency_overrides[get_ingestion_queue] = lambda: fake_queue
+    return application
 
 
 @pytest.fixture

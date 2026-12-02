@@ -18,12 +18,12 @@ SAMPLE_PDF_B = b"%PDF-1.7\n1 0 obj\n<< /Title (Employee Handbook) >>\nendobj\n%%
 def test_health_reports_database_ok_against_live_postgres(
     integration_client: TestClient,
 ) -> None:
-    """GET /health returns 200 and database=ok against live PostgreSQL."""
+    """GET /health returns 200 and ok checks against live PostgreSQL."""
     response = integration_client.get("/health")
     assert response.status_code == 200
     assert response.json() == {
         "status": "ok",
-        "checks": {"database": "ok", "redis": "not_configured"},
+        "checks": {"database": "ok", "redis": "ok"},
     }
 
 

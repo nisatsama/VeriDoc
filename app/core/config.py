@@ -54,6 +54,21 @@ class Settings(BaseSettings):
     chunk_size_chars: Annotated[int, Field(ge=100, le=10000)] = 1000
     chunk_overlap_chars: Annotated[int, Field(ge=0, le=2000)] = 150
 
+    redis_url: SecretStr = Field(default=SecretStr("redis://localhost:6379/0"))
+    redis_connect_timeout_seconds: Annotated[float, Field(gt=0.0, le=30.0)] = 3.0
+    ingestion_max_retries: Annotated[int, Field(ge=0, le=10)] = 2
+    ingestion_retry_delay_seconds: Annotated[int, Field(ge=1, le=300)] = 5
+    ingestion_stale_timeout_seconds: Annotated[int, Field(ge=30, le=86400)] = 600
+
+    @field_validator("redis_url")
+    @classmethod
+    def validate_redis_url(cls, value: SecretStr) -> SecretStr:
+        """Ensure configured Redis URL uses redis:// or rediss:// scheme."""
+        raw = value.get_secret_value().strip()
+        if not raw.startswith(("redis://", "rediss://")):
+            raise ValueError("redis_url must use a redis:// or rediss:// scheme")
+        return SecretStr(raw)
+
     @model_validator(mode="after")
     def validate_chunk_settings(self) -> "Settings":
         """Ensure chunk overlap is strictly smaller than chunk size."""

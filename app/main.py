@@ -14,6 +14,7 @@ from app.core.config import Settings, get_settings
 from app.core.exceptions import register_exception_handlers
 from app.core.logging import configure_logging
 from app.db.session import create_async_engine_from_settings, create_session_factory
+from app.workers.queue import create_redis_pool
 
 logger = logging.getLogger(__name__)
 
@@ -25,6 +26,17 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     engine = create_async_engine_from_settings(settings)
     app.state.db_engine = engine
     app.state.db_session_factory = create_session_factory(engine)
+
+    redis_pool = None
+    try:
+        redis_pool = await create_redis_pool(settings)
+    except Exception as exc:
+        logger.warning(
+            "Redis pool initialization failed at startup",
+            extra={"error_type": type(exc).__name__},
+        )
+    app.state.redis_pool = redis_pool
+
     logger.info(
         "Application startup complete",
         extra={"app_name": settings.app_name, "environment": settings.app_env.value},
@@ -32,6 +44,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     try:
         yield
     finally:
+        if redis_pool is not None:
+            await redis_pool.aclose()
         await engine.dispose()
         logger.info("Application shutdown complete")
 

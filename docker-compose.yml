@@ -17,6 +17,20 @@ services:
       timeout: 5s
       retries: 5
 
+  redis:
+    image: redis:7-alpine
+    container_name: veridoc-redis
+    restart: unless-stopped
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - veridoc_redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
   api:
     build:
       context: .
@@ -25,6 +39,8 @@ services:
     restart: unless-stopped
     depends_on:
       postgres:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     environment:
       APP_NAME: ${APP_NAME:-VeriDoc}
@@ -38,14 +54,70 @@ services:
       DB_POOL_SIZE: ${DB_POOL_SIZE:-5}
       DB_MAX_OVERFLOW: ${DB_MAX_OVERFLOW:-10}
       DB_CONNECT_TIMEOUT_SECONDS: ${DB_CONNECT_TIMEOUT_SECONDS:-5}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      REDIS_CONNECT_TIMEOUT_SECONDS: ${REDIS_CONNECT_TIMEOUT_SECONDS:-3}
+      INGESTION_MAX_RETRIES: ${INGESTION_MAX_RETRIES:-2}
+      INGESTION_RETRY_DELAY_SECONDS: ${INGESTION_RETRY_DELAY_SECONDS:-5}
+      INGESTION_STALE_TIMEOUT_SECONDS: ${INGESTION_STALE_TIMEOUT_SECONDS:-600}
       STORAGE_DIR: /app/storage
       MAX_UPLOAD_SIZE_MB: ${MAX_UPLOAD_SIZE_MB:-20}
+      EMBEDDING_MODEL_NAME: ${EMBEDDING_MODEL_NAME:-BAAI/bge-small-en-v1.5}
       EMBEDDING_DIMENSION: ${EMBEDDING_DIMENSION:-384}
+      CHUNK_SIZE_CHARS: ${CHUNK_SIZE_CHARS:-1000}
+      CHUNK_OVERLAP_CHARS: ${CHUNK_OVERLAP_CHARS:-150}
     volumes:
       - veridoc_storage:/app/storage
     ports:
       - "8000:8000"
 
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: veridoc-worker
+    restart: unless-stopped
+    command: ["arq", "app.workers.worker.WorkerSettings"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      APP_NAME: ${APP_NAME:-VeriDoc}
+      APP_ENV: ${APP_ENV:-development}
+      APP_DEBUG: ${APP_DEBUG:-false}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      LOG_FORMAT: ${LOG_FORMAT:-json}
+      DATABASE_URL: ${DATABASE_URL:-postgresql+asyncpg://veridoc:veridoc_dev_password@postgres:5432/veridoc}
+      DB_ECHO: ${DB_ECHO:-false}
+      DB_POOL_SIZE: ${DB_POOL_SIZE:-5}
+      DB_MAX_OVERFLOW: ${DB_MAX_OVERFLOW:-10}
+      DB_CONNECT_TIMEOUT_SECONDS: ${DB_CONNECT_TIMEOUT_SECONDS:-5}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      REDIS_CONNECT_TIMEOUT_SECONDS: ${REDIS_CONNECT_TIMEOUT_SECONDS:-3}
+      INGESTION_MAX_RETRIES: ${INGESTION_MAX_RETRIES:-2}
+      INGESTION_RETRY_DELAY_SECONDS: ${INGESTION_RETRY_DELAY_SECONDS:-5}
+      INGESTION_STALE_TIMEOUT_SECONDS: ${INGESTION_STALE_TIMEOUT_SECONDS:-600}
+      STORAGE_DIR: /app/storage
+      EMBEDDING_MODEL_NAME: ${EMBEDDING_MODEL_NAME:-BAAI/bge-small-en-v1.5}
+      EMBEDDING_DIMENSION: ${EMBEDDING_DIMENSION:-384}
+      EMBEDDING_BATCH_SIZE: ${EMBEDDING_BATCH_SIZE:-32}
+      EMBEDDING_NORMALIZE: ${EMBEDDING_NORMALIZE:-true}
+      EMBEDDING_QUERY_INSTRUCTION: "${EMBEDDING_QUERY_INSTRUCTION:-Represent this sentence for searching relevant passages: }"
+      CHUNK_SIZE_CHARS: ${CHUNK_SIZE_CHARS:-1000}
+      CHUNK_OVERLAP_CHARS: ${CHUNK_OVERLAP_CHARS:-150}
+    volumes:
+      - veridoc_storage:/app/storage
+      - veridoc_hf_cache:/app/.cache/huggingface
+    healthcheck:
+      test: ["CMD", "arq", "--check", "app.workers.worker.WorkerSettings"]
+      interval: 30s
+      timeout: 10s
+      start_period: 15s
+      retries: 3
+
 volumes:
   veridoc_pgdata:
+  veridoc_redisdata:
   veridoc_storage:
+  veridoc_hf_cache:

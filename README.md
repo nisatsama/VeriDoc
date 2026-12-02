@@ -3,7 +3,7 @@
 **AI-Powered Document Intelligence & Trustworthy Retrieval-Augmented Generation (RAG) Platform**
 
 > [!NOTE]
-> **Project Status**: Milestone 4 (Embeddings & Vector Storage) is complete. Implementation follows an incremental, milestone-gated roadmap tracked in [docs/PROGRESS.md](docs/PROGRESS.md).
+> **Project Status**: Milestone 5 (Asynchronous Ingestion) is complete. Implementation follows an incremental, milestone-gated roadmap tracked in [docs/PROGRESS.md](docs/PROGRESS.md).
 
 VeriDoc is an asynchronous, citation-enforced document intelligence platform that combines PostgreSQL full-text search, `pgvector` semantic retrieval, Reciprocal Rank Fusion (RRF), structured LLM generation, deterministic citation verification, evidence-based abstention, and automated evaluation to answer questions reliably from uploaded PDF documents.
 
@@ -87,18 +87,20 @@ pip install -e ".[dev]"
 uvicorn app.main:app --reload
 ```
 
-### Docker Compose (API + PostgreSQL with pgvector)
+### Docker Compose (API + Worker + PostgreSQL with pgvector + Redis)
 ```bash
 cp .env.example .env
 docker compose up --build
 ```
 - `postgres` exposes container port `5432` on host port `${POSTGRES_PORT:-5434}` (`5434` by default to avoid colliding with an existing local PostgreSQL instance on `5432`).
-- The `api` container connects internally over the Compose network to `postgres:5432` and serves HTTP on `http://localhost:8000` (`GET /health`).
+- `redis` exposes container port `6379` on host port `${REDIS_PORT:-6379}`.
+- `api` connects internally over the Compose network to `postgres:5432` and `redis:6379`, serving HTTP on `http://localhost:8000` (`GET /health` checks both PostgreSQL and Redis).
+- `worker` runs `arq app.workers.worker.WorkerSettings`, sharing the `veridoc_storage` volume with `api` and `veridoc_hf_cache` for cached Hugging Face embedding weights.
 - Apply database migrations (against host-exposed port `5434`, or inside the `api` container):
   ```powershell
   .\.venv\Scripts\alembic.exe upgrade head
   ```
-- If running `uvicorn` directly on the host instead of inside Docker, set `DATABASE_URL=postgresql+asyncpg://veridoc:veridoc_dev_password@localhost:5434/veridoc` in `.env` (matching `POSTGRES_PORT`).
+- If running `uvicorn` or `arq app.workers.worker.WorkerSettings` directly on the host instead of inside Docker, set `DATABASE_URL=postgresql+asyncpg://veridoc:veridoc_dev_password@localhost:5434/veridoc` and `REDIS_URL=redis://localhost:6379/0` in `.env`.
 
 ### Embedding Configuration (`BAAI/bge-small-en-v1.5`)
 - `EMBEDDING_MODEL_NAME=BAAI/bge-small-en-v1.5` (384-dimensional normalized vectors, `EMBEDDING_DIMENSION=384`).

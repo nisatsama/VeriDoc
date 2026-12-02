@@ -6,8 +6,8 @@ This file governs all human and coding-agent sessions working in the **VeriDoc**
 
 ## 1. Current Project State
 
-- **Current Milestone**: Milestone 4 — Embeddings and Vector Storage (Completed; awaiting human approval to start Milestone 5)
-- **Next Authorized Milestone**: None until the project owner explicitly approves **Milestone 5 — Asynchronous Ingestion**.
+- **Current Milestone**: Milestone 5 — Asynchronous Ingestion (Completed; awaiting human approval to start Milestone 6)
+- **Next Authorized Milestone**: None until the project owner explicitly approves **Milestone 6 — Hybrid Retrieval**.
 - **CRITICAL RULE**: **Do NOT proceed to the next milestone without explicit human approval.** Never implement multiple milestones in one run, and never invent or claim completed features, test results, or benchmark scores.
 
 ---

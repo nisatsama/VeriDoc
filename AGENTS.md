@@ -6,15 +6,15 @@ This file governs all human and coding-agent sessions working in the **VeriDoc**
 
 ## 1. Current Project State
 
-- **Current Milestone**: Milestone 0 — Repository Inspection and Architecture (Completed; awaiting human approval to start Milestone 1)
-- **Next Authorized Milestone**: None until the project owner explicitly approves **Milestone 1 — Project Foundation**.
+- **Current Milestone**: Milestone 1 — Project Foundation (Completed; awaiting human approval to start Milestone 2)
+- **Next Authorized Milestone**: None until the project owner explicitly approves **Milestone 2 — Database and Document Management**.
 - **CRITICAL RULE**: **Do NOT proceed to the next milestone without explicit human approval.** Never implement multiple milestones in one run, and never invent or claim completed features, test results, or benchmark scores.
 
 ---
 
 ## 2. Project Architecture Summary
 
-VeriDoc is a **modular monolith** built in Python 3.12+ that runs an API process (`FastAPI`) and a background worker process (`ARQ` + `Redis`) from a shared `app/` codebase, backed by `PostgreSQL` + `pgvector` and a decoupled `Streamlit` frontend (`frontend/`).
+VeriDoc is a **modular monolith** built on Python 3.12 that runs an API process (`FastAPI`) and a background worker process (`ARQ` + `Redis`) from a shared `app/` codebase, backed by `PostgreSQL` + `pgvector` and a decoupled `Streamlit` frontend (`frontend/`).
 
 ### Layer Boundaries
 - **Presentation (`frontend/`)**: Streamlit UI communicating strictly via HTTP `/api/v1` endpoints. No domain/database logic inside Streamlit.
@@ -28,7 +28,7 @@ VeriDoc is a **modular monolith** built in Python 3.12+ that runs an API process
 
 ## 3. Coding Conventions
 
-- **Python version**: Target Python 3.12+ compatibility (note: host Python is 3.14.2; Docker image pins Python 3.12-slim for reproducible builds).
+- **Python version**: Standardized on **Python 3.12** (`requires-python = ">=3.12,<3.13"`). Docker images pin `python:3.12-slim` and local development uses an isolated Python 3.12 `.venv`.
 - **Type hints**: Mandatory on all function signatures, class attributes, and return types.
 - **Validation & Persistence**:
   - Use **Pydantic v2** schemas (`app/schemas/`) at API and LLM output boundaries.

@@ -3,7 +3,7 @@
 **AI-Powered Document Intelligence & Trustworthy Retrieval-Augmented Generation (RAG) Platform**
 
 > [!NOTE]
-> **Project Status**: Milestone 0 (Architecture & Design) is complete. Implementation follows an incremental, milestone-gated roadmap tracked in [docs/PROGRESS.md](docs/PROGRESS.md).
+> **Project Status**: Milestone 1 (Project Foundation) is complete. Implementation follows an incremental, milestone-gated roadmap tracked in [docs/PROGRESS.md](docs/PROGRESS.md).
 
 VeriDoc is an asynchronous, citation-enforced document intelligence platform that combines PostgreSQL full-text search, `pgvector` semantic retrieval, Reciprocal Rank Fusion (RRF), structured LLM generation, deterministic citation verification, evidence-based abstention, and automated evaluation to answer questions reliably from uploaded PDF documents.
 
@@ -58,7 +58,7 @@ Detailed architectural specifications:
 
 | Layer | Technology |
 |---|---|
-| Language | Python 3.12+ |
+| Language | Python 3.12 (`>=3.12,<3.13`) |
 | API Framework | FastAPI + Pydantic v2 |
 | ORM & Migrations | SQLAlchemy 2.x + Alembic |
 | Database & Vector Store | PostgreSQL 16 + `pgvector` + PostgreSQL FTS (`GIN`) |
@@ -74,11 +74,20 @@ Detailed architectural specifications:
 
 ---
 
-## Local Setup & Running (Planned)
+## Local Setup & Running
 
-> Implementation begins in **Milestone 1**. Setup instructions, `.env.example`, `Dockerfile`, and `docker-compose.yml` will be added and verified starting in Milestone 1 and updated as each milestone completes.
+Milestone 1 provides the FastAPI application foundation, `GET /health` endpoint, Python 3.12 packaging (`pyproject.toml`), and Docker Compose baseline (`postgres` + `api`). Testing instructions are documented in [docs/TESTING.md](docs/TESTING.md).
 
-Intended local workflow once Milestone 1–10 are built:
+### Local Python 3.12 Setup
+```powershell
+cp .env.example .env
+& "$env:LOCALAPPDATA\Programs\Python\Python312\python.exe" -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -e ".[dev]"
+uvicorn app.main:app --reload
+```
+
+### Docker Compose (API + PostgreSQL with pgvector)
 ```bash
 cp .env.example .env
 docker compose up --build

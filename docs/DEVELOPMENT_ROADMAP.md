@@ -4,8 +4,8 @@ VeriDoc is built strictly one verified milestone at a time. Each milestone requi
 
 | Milestone | Name | Primary Objective | Status |
 |---|---|---|---|
-| **0** | Repository Inspection & Architecture | Inspect repo, finalize architecture/DB/API/decisions, write initial docs | **Completed (Pending Approval)** |
-| **1** | Project Foundation | `pyproject.toml`, FastAPI app, config, logging, error handling, Docker Compose, `/health`, pytest | Pending |
+| **0** | Repository Inspection & Architecture | Inspect repo, finalize architecture/DB/API/decisions, write initial docs | **Completed (`9fe73cb`)** |
+| **1** | Project Foundation | `pyproject.toml`, FastAPI app, config, logging, error handling, Docker Compose, `/health`, pytest | **Completed (Pending Approval)** |
 | **2** | Database & Document Management | SQLAlchemy models, Alembic migrations, pgvector extension, PDF upload/list/get/delete API | Pending |
 | **3** | PDF Parsing & Chunking | PyMuPDF extractor, empty/corrupt handling, normalization, structure-aware chunker, unit tests | Pending |
 | **4** | Embeddings & Vector Storage | `BAAI/bge-small-en-v1.5` embedder, 384-dim `pgvector` persistence & similarity search | Pending |
@@ -23,9 +23,9 @@ VeriDoc is built strictly one verified milestone at a time. Each milestone requi
 ## Milestone Acceptance Gates
 
 - **Milestone 1**: FastAPI starts locally/in Docker, `/health` responds, Pydantic settings load from `.env`, basic `pytest` suite passes.
-- **Milestone 2**: Alembic migrations run cleanly against PostgreSQL + `pgvector`, PDF upload validates file type/size/checksum and persists metadata, list/get/delete work safely.
+- **Milestone 2**: Alembic migrations run cleanly against PostgreSQL + `pgvector`, PDF upload validates file type/size/checksum and persists `documents` + `ingestion_jobs` (`QUEUED`) with `updated_at` maintenance, and list/get/delete work safely (without claiming async worker execution yet).
 - **Milestone 3**: PyMuPDF extracts page-numbered text, handles empty/malformed PDFs cleanly, structure-aware chunking preserves `page_number` and `chunk_index` in unit tests.
-- **Milestone 4**: `BAAI/bge-small-en-v1.5` generates 384-dim normalized vectors, embeddings persist in `document_chunks`, cosine similarity queries return ranked results.
+- **Milestone 4**: `BAAI/bge-small-en-v1.5` generates 384-dim normalized vectors, embeddings persist in `document_chunks`, `ix_document_chunks_embedding_hnsw` vector index is created via Alembic, and cosine similarity queries return ranked results.
 - **Milestone 5**: `POST /api/v1/documents/upload` returns `202` immediately; ARQ worker processes queued jobs to `COMPLETED` or `FAILED` with idempotent retries.
 - **Milestone 6**: FTS captures exact identifiers (`HR-2026-014`), vector search captures paraphrases, RRF merges and deduplicates results deterministically.
 - **Milestone 7**: Grounded prompt produces structured JSON answers with token telemetry; `LLMProvider` is mockable in automated tests.

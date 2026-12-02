@@ -1,0 +1,196 @@
+"""Domain exceptions and centralized FastAPI error handlers."""
+
+import logging
+from typing import Any
+
+from fastapi import FastAPI, Request, status
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+
+from app.core.constants import ErrorCode
+from app.schemas.common import ErrorDetail, ErrorResponse
+
+logger = logging.getLogger(__name__)
+
+
+class VeriDocError(Exception):
+    """Base application exception mapped deterministically to HTTP error responses."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        status_code: int = status.HTTP_500_INTERNAL_SERVER_ERROR,
+        code: str = ErrorCode.INTERNAL_ERROR,
+        details: Any = None,
+    ) -> None:
+        super().__init__(message)
+        self.message = message
+        self.status_code = status_code
+        self.code = code
+        self.details = details
+
+
+class BadRequestError(VeriDocError):
+    """Raised when a client request violates business rules."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: str = ErrorCode.BAD_REQUEST,
+        details: Any = None,
+    ) -> None:
+        super().__init__(
+            message,
+            status_code=status.HTTP_400_BAD_REQUEST,
+            code=code,
+            details=details,
+        )
+
+
+class NotFoundError(VeriDocError):
+    """Raised when a requested resource does not exist."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: str = ErrorCode.NOT_FOUND,
+        details: Any = None,
+    ) -> None:
+        super().__init__(
+            message,
+            status_code=status.HTTP_404_NOT_FOUND,
+            code=code,
+            details=details,
+        )
+
+
+class ConflictError(VeriDocError):
+    """Raised on resource state or uniqueness conflicts."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: str = ErrorCode.CONFLICT,
+        details: Any = None,
+    ) -> None:
+        super().__init__(
+            message,
+            status_code=status.HTTP_409_CONFLICT,
+            code=code,
+            details=details,
+        )
+
+
+class ServiceUnavailableError(VeriDocError):
+    """Raised when a required downstream dependency is unavailable."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: str = ErrorCode.SERVICE_UNAVAILABLE,
+        details: Any = None,
+    ) -> None:
+        super().__init__(
+            message,
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            code=code,
+            details=details,
+        )
+
+
+def _error_json_response(
+    *,
+    status_code: int,
+    code: str,
+    message: str,
+    details: Any = None,
+) -> JSONResponse:
+    """Build a JSONResponse adhering to the standardized ErrorResponse envelope."""
+    body = ErrorResponse(
+        error=ErrorDetail(
+            code=code,
+            message=message,
+            details=details,
+        )
+    )
+    return JSONResponse(status_code=status_code, content=body.model_dump())
+
+
+async def veridoc_exception_handler(request: Request, exc: VeriDocError) -> JSONResponse:
+    """Handle domain exceptions with structured logging and standardized JSON output."""
+    logger.warning(
+        "Handled domain exception",
+        extra={
+            "error_code": exc.code,
+            "status_code": exc.status_code,
+            "path": request.url.path,
+            "method": request.method,
+        },
+    )
+    return _error_json_response(
+        status_code=exc.status_code,
+        code=exc.code,
+        message=exc.message,
+        details=exc.details,
+    )
+
+
+async def validation_exception_handler(
+    request: Request,
+    exc: RequestValidationError,
+) -> JSONResponse:
+    """Handle FastAPI/Pydantic request validation errors in the standard envelope."""
+    sanitized_errors = [
+        {
+            "loc": list(err.get("loc", ())),
+            "msg": err.get("msg", "Invalid value"),
+            "type": err.get("type", "value_error"),
+        }
+        for err in exc.errors()
+    ]
+    logger.info(
+        "Request validation failed",
+        extra={
+            "path": request.url.path,
+            "method": request.method,
+            "error_count": len(sanitized_errors),
+        },
+    )
+    return _error_json_response(
+        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        code=ErrorCode.VALIDATION_ERROR,
+        message="Request validation failed.",
+        details=sanitized_errors,
+    )
+
+
+async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+    """Catch unexpected errors without exposing internal details or credentials."""
+    logger.exception(
+        "Unhandled server exception",
+        extra={
+            "path": request.url.path,
+            "method": request.method,
+        },
+    )
+    return _error_json_response(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        code=ErrorCode.INTERNAL_ERROR,
+        message="An unexpected internal error occurred.",
+        details=None,
+    )
+
+
+def register_exception_handlers(app: FastAPI) -> None:
+    """Register all centralized exception handlers on the FastAPI app."""
+    app.add_exception_handler(VeriDocError, veridoc_exception_handler)  # type: ignore[arg-type]
+    app.add_exception_handler(
+        RequestValidationError,
+        validation_exception_handler,  # type: ignore[arg-type]
+    )
+    app.add_exception_handler(Exception, unhandled_exception_handler)

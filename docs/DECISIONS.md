@@ -47,3 +47,11 @@
 ## ADR-010: SHA-256 Deduplication & Delete Ordering
 - **Decision**: Enforce a unique `checksum` on `documents` (returning `409 Conflict` with existing `document_id` on duplicate upload). On deletion, commit the DB cascade delete first, then remove the stored PDF file.
 - **Rationale**: Prevents duplicate embedding compute for identical files, and deleting DB records before disk cleanup ensures live queries never point to a deleted file if a disk operation fails.
+
+## ADR-011: Python 3.12 Canonical Runtime & Staged API Contracts
+- **Decision**: Standardize VeriDoc on **Python 3.12** (`requires-python = ">=3.12,<3.13"`, `python:3.12-slim` Docker base, isolated `.venv`). Clarify staged implementation contracts:
+  - Upload (`POST /api/v1/documents/upload`) persists `QUEUED` records in Milestone 2; Redis/ARQ background dispatch is connected in Milestone 5.
+  - Chat queries (`POST /api/v1/chat/query`) with non-empty `document_ids` fail fast with `404 DOCUMENT_NOT_FOUND` if any UUID is missing, or `400 DOCUMENT_NOT_READY` if any selected document is not `COMPLETED` (and `400 NO_READY_DOCUMENTS` when `document_ids` is empty and no completed documents exist).
+  - Evaluation results separate compact list summaries (`GET /api/v1/evaluations/results`) from per-run diagnostics (`GET /api/v1/evaluations/results/{run_id}`), implemented in Milestone 9.
+  - The `pgvector` HNSW index (`ix_document_chunks_embedding_hnsw`) is added in Milestone 4 after embedding generation is wired, rather than prematurely on an empty vector pipeline.
+- **Rationale**: Keeps dependency resolution predictable across ML/evaluation tooling (`ragas`, `torch`, `sentence-transformers`) while ensuring API and DB documentation never misrepresent staged milestone capabilities.

@@ -92,7 +92,7 @@ Stores metadata and lifecycle state for each uploaded PDF.
 | `status` | `VARCHAR(20)` | `NOT NULL, CHECK (status IN ('QUEUED','PROCESSING','COMPLETED','FAILED'))` | Current document state |
 | `page_count` | `INTEGER` | `NULL, CHECK (page_count >= 0)` | Populated upon PDF parsing |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL, DEFAULT now()` | UTC creation timestamp |
-| `updated_at` | `TIMESTAMPTZ` | `NOT NULL, DEFAULT now()` | UTC last update timestamp |
+| `updated_at` | `TIMESTAMPTZ` | `NOT NULL, DEFAULT now()` | UTC last update timestamp (`server_default=func.now()`, SQLAlchemy `onupdate=func.now()`) |
 
 **Indexes**:
 - `ux_documents_checksum` (Unique on `checksum`)
@@ -119,7 +119,7 @@ Stores extracted passages, page provenance, embeddings, and full-text search vec
 - `uq_document_chunks_doc_idx`: `UNIQUE (document_id, chunk_index)`
 - `ix_document_chunks_doc_page`: `(document_id, page_number)`
 - `ix_document_chunks_search_vector`: `GIN (search_vector)`
-- `ix_document_chunks_embedding_hnsw`: `HNSW (embedding vector_cosine_ops)` (created once Milestone 4/6 verifies index parameters)
+- `ix_document_chunks_embedding_hnsw`: `HNSW (embedding vector_cosine_ops)` (added in Milestone 4 migration after `document_chunks` and `BAAI/bge-small-en-v1.5` embedding generation are established)
 
 ---
 
@@ -136,7 +136,7 @@ Tracks asynchronous background ingestion attempts and failures.
 | `started_at` | `TIMESTAMPTZ` | `NULL` | Timestamp when worker began |
 | `completed_at` | `TIMESTAMPTZ` | `NULL` | Timestamp when job finished/failed |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL, DEFAULT now()` | UTC creation timestamp |
-| `updated_at` | `TIMESTAMPTZ` | `NOT NULL, DEFAULT now()` | UTC update timestamp |
+| `updated_at` | `TIMESTAMPTZ` | `NOT NULL, DEFAULT now()` | UTC update timestamp (`server_default=func.now()`, SQLAlchemy `onupdate=func.now()`) |
 
 **Indexes**:
 - `ix_ingestion_jobs_document_created`: `(document_id, created_at DESC)`
@@ -183,10 +183,10 @@ Stores persisted benchmark runs triggered via CLI or `POST /api/v1/evaluations/r
 
 ## 4. Transaction Boundaries, Idempotency & Deletion Rules
 
-1. **Upload & Enqueue**:
+1. **Upload & Staged Enqueue**:
    - File is written to a temporary/UUID path under storage root, SHA-256 computed, and duplicate checksum checked.
-   - `documents` (`QUEUED`) and `ingestion_jobs` (`QUEUED`) are committed in a single DB transaction before Redis enqueue.
-   - If Redis enqueue fails, the DB transaction marks the job/document `FAILED` (or rolls back and deletes the uploaded file) so no orphaned `QUEUED` record hangs forever.
+   - `documents` (`QUEUED`) and `ingestion_jobs` (`QUEUED`) are committed in a single DB transaction.
+   - **Milestone 2 vs. Milestone 5 staging**: In Milestone 2, upload persists `documents` and `ingestion_jobs` in `QUEUED` state without background execution. Starting in Milestone 5, Redis/ARQ dispatch runs immediately after the DB commit; if Redis enqueue fails, the DB records are marked `FAILED` (or rolled back with file cleanup) so no orphaned `QUEUED` record hangs forever.
 2. **Idempotent Worker Retries**:
    - Before persisting chunks, the worker deletes any pre-existing `document_chunks` for `document_id` inside the same transaction that inserts the new chunks and updates `documents.status = 'COMPLETED'`.
    - If a job is already `COMPLETED`, duplicate task delivery exits early as a no-op.

@@ -44,7 +44,8 @@ Checks API liveness and downstream readiness (PostgreSQL and Redis).
 ## 3. Document Endpoints (`/api/v1/documents`)
 
 ### `POST /api/v1/documents/upload`
-Uploads a PDF document, stores it safely, creates document + ingestion job records, and enqueues asynchronous processing.
+Uploads a PDF document, stores it safely, creates `documents` and `ingestion_jobs` records in `QUEUED` state, and (starting in Milestone 5) dispatches an asynchronous ARQ ingestion job via Redis.
+*(In Milestone 2, before Redis/ARQ is wired in Milestone 5, the endpoint persists the validated file and `QUEUED` database records without executing background ingestion.)*
 
 - **Request**: `multipart/form-data` with field `file` (`.pdf`, valid PDF header `%PDF-`, size `<= MAX_UPLOAD_SIZE_MB`).
 - **Response `202 Accepted`** (or `201 Created` when synchronous pre-queue step succeeds; standardized on **`202 Accepted`** since ingestion is asynchronous):
@@ -177,7 +178,8 @@ Answers a natural-language question grounded in completed uploaded documents.
 }
 ```
 - **Error Responses**:
-  - `400 Bad Request` (`NO_READY_DOCUMENTS` when selected documents are not `COMPLETED` or none exist)
+  - `404 Not Found` (`DOCUMENT_NOT_FOUND` when any requested UUID in non-empty `document_ids` does not exist; missing IDs included in `details`)
+  - `400 Bad Request` (`DOCUMENT_NOT_READY` when one or more explicitly selected `document_ids` exist but are not `COMPLETED`, with non-ready IDs and statuses in `details`; or `NO_READY_DOCUMENTS` when `document_ids` is omitted/empty and zero `COMPLETED` documents exist)
   - `422 Unprocessable Entity` (validation errors)
   - `502 Bad Gateway` / `504 Gateway Timeout` (LLM provider failure/timeout)
 
@@ -221,7 +223,7 @@ Triggers a benchmark run against the evaluation dataset.
 - **Response `200 OK`**: Returns the persisted `evaluation_runs` record with computed metrics (`retrieval`, `citation`, `abstention`, `generation`, `latency`).
 
 ### `GET /api/v1/evaluations/results`
-Lists persisted evaluation runs ordered by `created_at DESC`.
+Lists persisted evaluation runs ordered by `created_at DESC` (omitting `sample_results` to keep list payloads compact).
 
 - **Response `200 OK`**:
 ```json
@@ -239,3 +241,20 @@ Lists persisted evaluation runs ordered by `created_at DESC`.
   "total": 1
 }
 ```
+
+### `GET /api/v1/evaluations/results/{run_id}`
+Returns full details for a single persisted evaluation run, including per-question `sample_results` (implemented in Milestone 9).
+
+- **Response `200 OK`**:
+```json
+{
+  "id": "e1f2a3b4-...",
+  "dataset_name": "default",
+  "status": "COMPLETED",
+  "config": {},
+  "metrics": {},
+  "sample_results": [],
+  "created_at": "2026-12-02T09:10:00Z"
+}
+```
+- **Error `404 Not Found`**: `EVALUATION_RUN_NOT_FOUND`

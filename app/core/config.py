@@ -1,0 +1,74 @@
+"""Application settings loaded from environment variables via Pydantic v2."""
+
+from functools import lru_cache
+from typing import Annotated
+
+from pydantic import Field, SecretStr, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from app.core.constants import Environment, LogFormat
+
+
+class Settings(BaseSettings):
+    """Runtime configuration for VeriDoc API and shared services."""
+
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+        case_sensitive=False,
+    )
+
+    app_name: str = Field(default="VeriDoc", min_length=1, max_length=100)
+    app_env: Environment = Field(default=Environment.DEVELOPMENT)
+    app_debug: bool = Field(default=False)
+    api_v1_prefix: str = Field(default="/api/v1")
+
+    log_level: str = Field(default="INFO")
+    log_format: LogFormat = Field(default=LogFormat.JSON)
+
+    database_url: SecretStr = Field(
+        default=SecretStr(
+            "postgresql+asyncpg://veridoc:veridoc_dev_password@localhost:5432/veridoc"
+        )
+    )
+    db_echo: bool = Field(default=False)
+    db_pool_size: Annotated[int, Field(ge=1, le=100)] = 5
+    db_max_overflow: Annotated[int, Field(ge=0, le=100)] = 10
+    db_connect_timeout_seconds: Annotated[float, Field(gt=0.0, le=60.0)] = 5.0
+
+    cors_origins: list[str] = Field(default_factory=lambda: ["http://localhost:8501"])
+
+    @field_validator("api_v1_prefix")
+    @classmethod
+    def validate_api_prefix(cls, value: str) -> str:
+        """Ensure API version prefix begins with '/' and has no trailing '/'."""
+        stripped = value.strip()
+        if not stripped.startswith("/"):
+            raise ValueError("api_v1_prefix must start with '/'")
+        return stripped.rstrip("/") or "/api/v1"
+
+    @field_validator("log_level")
+    @classmethod
+    def validate_log_level(cls, value: str) -> str:
+        """Normalize and validate standard Python logging level names."""
+        normalized = value.strip().upper()
+        allowed = {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}
+        if normalized not in allowed:
+            raise ValueError(f"log_level must be one of {sorted(allowed)}")
+        return normalized
+
+    @field_validator("database_url")
+    @classmethod
+    def validate_database_url(cls, value: SecretStr) -> SecretStr:
+        """Ensure configured database URL is non-empty and uses a PostgreSQL dialect."""
+        raw = value.get_secret_value().strip()
+        if not raw.startswith(("postgresql+asyncpg://", "postgresql://", "postgresql+psycopg://")):
+            raise ValueError("database_url must use a PostgreSQL scheme")
+        return SecretStr(raw)
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    """Return cached application settings instance."""
+    return Settings()

@@ -1,6 +1,7 @@
 """Application settings loaded from environment variables via Pydantic v2."""
 
 from functools import lru_cache
+from pathlib import Path
 from typing import Annotated
 
 from pydantic import Field, SecretStr, field_validator
@@ -29,7 +30,7 @@ class Settings(BaseSettings):
 
     database_url: SecretStr = Field(
         default=SecretStr(
-            "postgresql+asyncpg://veridoc:veridoc_dev_password@localhost:5432/veridoc"
+            "postgresql+asyncpg://veridoc:veridoc_dev_password@localhost:5434/veridoc"
         )
     )
     db_echo: bool = Field(default=False)
@@ -38,6 +39,15 @@ class Settings(BaseSettings):
     db_connect_timeout_seconds: Annotated[float, Field(gt=0.0, le=60.0)] = 5.0
 
     cors_origins: list[str] = Field(default_factory=lambda: ["http://localhost:8501"])
+
+    storage_dir: Path = Field(default=Path("storage"))
+    max_upload_size_mb: Annotated[int, Field(ge=1, le=200)] = 20
+    embedding_dimension: Annotated[int, Field(ge=1)] = 384
+
+    @property
+    def max_upload_size_bytes(self) -> int:
+        """Maximum allowed upload payload size in bytes."""
+        return self.max_upload_size_mb * 1024 * 1024
 
     @field_validator("api_v1_prefix")
     @classmethod

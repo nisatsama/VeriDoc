@@ -85,6 +85,24 @@ class ConflictError(VeriDocError):
         )
 
 
+class PayloadTooLargeError(VeriDocError):
+    """Raised when an uploaded file exceeds the configured maximum size."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: str = ErrorCode.FILE_TOO_LARGE,
+        details: Any = None,
+    ) -> None:
+        super().__init__(
+            message,
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            code=code,
+            details=details,
+        )
+
+
 class ServiceUnavailableError(VeriDocError):
     """Raised when a required downstream dependency is unavailable."""
 

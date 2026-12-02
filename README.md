@@ -3,7 +3,7 @@
 **AI-Powered Document Intelligence & Trustworthy Retrieval-Augmented Generation (RAG) Platform**
 
 > [!NOTE]
-> **Project Status**: Milestone 1 (Project Foundation) is complete. Implementation follows an incremental, milestone-gated roadmap tracked in [docs/PROGRESS.md](docs/PROGRESS.md).
+> **Project Status**: Milestone 2 (Database & Document Management) is complete. Implementation follows an incremental, milestone-gated roadmap tracked in [docs/PROGRESS.md](docs/PROGRESS.md).
 
 VeriDoc is an asynchronous, citation-enforced document intelligence platform that combines PostgreSQL full-text search, `pgvector` semantic retrieval, Reciprocal Rank Fusion (RRF), structured LLM generation, deterministic citation verification, evidence-based abstention, and automated evaluation to answer questions reliably from uploaded PDF documents.
 
@@ -94,6 +94,10 @@ docker compose up --build
 ```
 - `postgres` exposes container port `5432` on host port `${POSTGRES_PORT:-5434}` (`5434` by default to avoid colliding with an existing local PostgreSQL instance on `5432`).
 - The `api` container connects internally over the Compose network to `postgres:5432` and serves HTTP on `http://localhost:8000` (`GET /health`).
+- Apply database migrations (against host-exposed port `5434`, or inside the `api` container):
+  ```powershell
+  .\.venv\Scripts\alembic.exe upgrade head
+  ```
 - If running `uvicorn` directly on the host instead of inside Docker, set `DATABASE_URL=postgresql+asyncpg://veridoc:veridoc_dev_password@localhost:5434/veridoc` in `.env` (matching `POSTGRES_PORT`).
 
 ---

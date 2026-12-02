@@ -1,0 +1,49 @@
+"""Integration tests verifying Alembic migrations and PostgreSQL/pgvector schema."""
+
+import pytest
+from alembic import command
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from tests.integration.conftest import _alembic_config
+
+
+@pytest.mark.integration
+async def test_pgvector_extension_and_core_tables_exist(db_engine: AsyncEngine) -> None:
+    """Initial migration enables pgvector and creates expected tables and indexes."""
+    async with db_engine.connect() as conn:
+        ext = await conn.execute(text("SELECT extname FROM pg_extension WHERE extname = 'vector'"))
+        assert ext.scalar_one_or_none() == "vector"
+
+        tables_res = await conn.execute(
+            text(
+                """
+                SELECT table_name
+                FROM information_schema.tables
+                WHERE table_schema = 'public'
+                  AND table_name IN ('documents', 'document_chunks', 'ingestion_jobs')
+                """
+            )
+        )
+        tables = {row[0] for row in tables_res.fetchall()}
+        assert tables == {"documents", "document_chunks", "ingestion_jobs"}
+
+        gin_res = await conn.execute(
+            text(
+                """
+                SELECT indexname
+                FROM pg_indexes
+                WHERE tablename = 'document_chunks'
+                  AND indexname = 'ix_document_chunks_search_vector'
+                """
+            )
+        )
+        assert gin_res.scalar_one_or_none() == "ix_document_chunks_search_vector"
+
+
+@pytest.mark.integration
+def test_alembic_downgrade_and_upgrade_round_trip(integration_db_url: str) -> None:
+    """Alembic downgrade to base and re-upgrade to head execute cleanly."""
+    cfg = _alembic_config(integration_db_url)
+    command.downgrade(cfg, "base")
+    command.upgrade(cfg, "head")

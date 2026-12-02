@@ -1,18 +1,35 @@
 # Progress Log — VeriDoc
 
 ## Current Status
-- **Active Phase**: Milestone 1 Complete (Awaiting Approval for Milestone 2)
+- **Active Phase**: Milestone 2 Complete (Awaiting Approval for Milestone 3)
 - **Branch**: `main`
-- **Implemented Code**: Foundation package (`app/`), `pyproject.toml`, `Dockerfile`, `docker-compose.yml`, `/health`, and unit tests (`tests/unit/`).
+- **Implemented Code**: Foundation package (`app/`), Alembic migrations (`migrations/`), SQLAlchemy ORM models (`documents`, `document_chunks`, `ingestion_jobs`), Document Management API (`/api/v1/documents`), and unit + integration tests (`tests/`).
 
 ---
 
 ## Milestone History
 
-### Milestone 1 — Project Foundation
-- **Status**: Foundation Committed (`5b0ec77`, pushed to `origin/main`); Live Docker Compose Health Unverified
+### Milestone 2 — Database and Document Management
+- **Status**: Completed (Awaiting Approval for Milestone 3)
 - **Date**: 2026-12-02
-- **Commit**: `5b0ec774fa2ca4e55a0e44c0ee1bf58b66c38770` (`5b0ec77`) + follow-up host-port configuration fix
+- **Summary**:
+  - Added `alembic==1.14.1`, `pgvector==0.3.6`, and `python-multipart==0.0.20` to `pyproject.toml` and installed into `.venv`.
+  - Configured async Alembic (`alembic.ini`, `migrations/env.py`) and created initial migration `0001_initial_document_tables` enabling `vector` (`pgvector`) and creating `documents`, `document_chunks` (with `vector(384)` and `TSVECTOR` + `GIN` index), `ingestion_jobs`, check/FK cascade constraints, and `veridoc_set_updated_at()` `BEFORE UPDATE` triggers.
+  - Implemented SQLAlchemy 2.x models (`app/db/models/`), Pydantic schemas (`app/schemas/document.py`, `app/schemas/ingestion.py`), `DocumentRepository` (`app/repositories/document_repository.py`), `DocumentService` (`app/services/document_service.py`), and `/api/v1/documents` endpoints (`upload`, `list`, `get`, `status`, `delete`).
+  - Implemented strict PDF upload validation (`.pdf` extension, `application/pdf` MIME, `%PDF-` magic bytes, non-empty, configurable max size, SHA-256 deduplication, filename sanitization, and UUID storage with path-traversal protection) persisting `QUEUED` `documents` + `ingestion_jobs` rows without premature Redis/ARQ dispatch.
+- **Tests & Checks Run**:
+  - `alembic upgrade head` against Docker PostgreSQL (`localhost:5434/veridoc`): applied `0001_initial_document_tables (head)`.
+  - `docker compose up --build -d`: `veridoc-api` and `veridoc-postgres` healthy; `GET /health` returned `200` (`database=ok`); `GET /api/v1/documents` returned `200` (`items=[]`, `total=0`).
+  - `pytest`: 31 passed, 0 failed, 0 skipped (22 unit tests + 9 integration tests against live PostgreSQL `veridoc_test`, including Alembic downgrade/upgrade round-trip, upload validation, duplicate `409`, `updated_at` trigger, cascade delete, and `404` checks).
+  - `ruff check app tests migrations` and `ruff format --check app tests migrations`: passed.
+- **Known Limitations / Notes**:
+  - Uploaded documents remain in `QUEUED` state until Milestone 3–5 implement PDF parsing, chunking, embeddings, and Redis/ARQ background ingestion.
+  - `ix_document_chunks_embedding_hnsw` index is deferred to Milestone 4 per `ADR-011`.
+
+### Milestone 1 — Project Foundation
+- **Status**: Completed (Pushed to `origin/main`; live Docker verification passed)
+- **Date**: 2026-12-02
+- **Commit**: `5b0ec774fa2ca4e55a0e44c0ee1bf58b66c38770` (`5b0ec77`) and `9bdde24a0c5f5c73b8c020273e88c4ff487f05682` (`9bdde24`)
 - **Summary**:
   - Resolved Milestone 0 review discrepancies in [API_SPECIFICATION.md](API_SPECIFICATION.md), [DATABASE_DESIGN.md](DATABASE_DESIGN.md), [DEVELOPMENT_ROADMAP.md](DEVELOPMENT_ROADMAP.md), and [DECISIONS.md](DECISIONS.md) (`ADR-011`).
   - Standardized on Python 3.12 (`requires-python = ">=3.12,<3.13"`), created an isolated `.venv` using Python 3.12.10, and pinned dependencies in `pyproject.toml`.
@@ -23,10 +40,9 @@
   - `pytest`: 14 passed, 0 failed, 0 skipped (unit tests covering settings, logging, error handling, and `/health`).
   - `ruff check app tests` and `ruff format --check app tests`: passed.
   - `docker compose config -q`: passed (`docker-compose.yml` syntax and schema validated).
-  - Earlier `docker compose up --build -d` built `veridoc-api` cleanly and pulled `pgvector/pgvector:pg16`, but `veridoc-postgres` failed on host port `5432`. After configuring `POSTGRES_PORT` (`5434`), `docker compose up --build -d` failed to connect to the Docker Desktop daemon (`//./pipe/dockerDesktopLinuxEngine` not found because Docker Desktop is stopped).
+  - Live `docker compose up --build -d` verified by owner (`veridoc-postgres` and `veridoc-api` healthy; `GET /health` returned `status=ok`, `database=ok`).
 - **Known Limitations / Notes**:
   - `GET /health` reports `redis: "not_configured"` until Milestone 5 introduces Redis and the ARQ worker.
-  - Live `docker compose up --build -d`, PostgreSQL container health, and live `GET http://localhost:8000/health` remain **unverified** until Docker Desktop is started on the host.
 
 ### Milestone 0 — Repository Inspection and Architecture
 - **Status**: Completed (Pushed to `origin/main`)
@@ -53,8 +69,6 @@
 ---
 
 ## Remaining Milestones
-- Milestone 1: Project Foundation
-- Milestone 2: Database and Document Management
 - Milestone 3: PDF Parsing and Chunking
 - Milestone 4: Embeddings and Vector Storage
 - Milestone 5: Asynchronous Ingestion

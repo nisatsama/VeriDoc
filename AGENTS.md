@@ -6,8 +6,8 @@ This file governs all human and coding-agent sessions working in the **VeriDoc**
 
 ## 1. Current Project State
 
-- **Current Milestone**: Milestone 1 — Project Foundation (Completed; awaiting human approval to start Milestone 2)
-- **Next Authorized Milestone**: None until the project owner explicitly approves **Milestone 2 — Database and Document Management**.
+- **Current Milestone**: Milestone 2 — Database and Document Management (Completed; awaiting human approval to start Milestone 3)
+- **Next Authorized Milestone**: None until the project owner explicitly approves **Milestone 3 — PDF Parsing and Chunking**.
 - **CRITICAL RULE**: **Do NOT proceed to the next milestone without explicit human approval.** Never implement multiple milestones in one run, and never invent or claim completed features, test results, or benchmark scores.
 
 ---

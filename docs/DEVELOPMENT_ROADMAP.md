@@ -5,8 +5,8 @@ VeriDoc is built strictly one verified milestone at a time. Each milestone requi
 | Milestone | Name | Primary Objective | Status |
 |---|---|---|---|
 | **0** | Repository Inspection & Architecture | Inspect repo, finalize architecture/DB/API/decisions, write initial docs | **Completed (`9fe73cb`)** |
-| **1** | Project Foundation | `pyproject.toml`, FastAPI app, config, logging, error handling, Docker Compose, `/health`, pytest | **Completed (Pending Approval)** |
-| **2** | Database & Document Management | SQLAlchemy models, Alembic migrations, pgvector extension, PDF upload/list/get/delete API | Pending |
+| **1** | Project Foundation | `pyproject.toml`, FastAPI app, config, logging, error handling, Docker Compose, `/health`, pytest | **Completed (`9bdde24`)** |
+| **2** | Database & Document Management | SQLAlchemy models, Alembic migrations, pgvector extension, PDF upload/list/get/delete API | **Completed (Pending Approval)** |
 | **3** | PDF Parsing & Chunking | PyMuPDF extractor, empty/corrupt handling, normalization, structure-aware chunker, unit tests | Pending |
 | **4** | Embeddings & Vector Storage | `BAAI/bge-small-en-v1.5` embedder, 384-dim `pgvector` persistence & similarity search | Pending |
 | **5** | Asynchronous Ingestion | Redis + ARQ worker, background ingestion task, job tracking, safe retries & idempotency | Pending |

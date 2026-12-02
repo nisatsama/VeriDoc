@@ -9,9 +9,12 @@ WORKDIR /app
 RUN addgroup --system veridoc && adduser --system --ingroup veridoc veridoc
 
 COPY pyproject.toml README.md ./
+COPY alembic.ini ./
+COPY migrations ./migrations
 COPY app ./app
 
-RUN pip install --upgrade pip && pip install .
+RUN pip install --upgrade pip && pip install . \
+    && mkdir -p /app/storage && chown -R veridoc:veridoc /app/storage
 
 USER veridoc
 

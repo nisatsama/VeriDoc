@@ -8,11 +8,14 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from app.core.config import Settings, get_settings
 from app.db.session import check_database_health
+from app.repositories.document_repository import DocumentRepository
+from app.services.document_service import DocumentService
 
 
-def get_app_settings() -> Settings:
-    """Provide cached application settings."""
-    return get_settings()
+def get_app_settings(request: Request) -> Settings:
+    """Provide application settings attached to app state (or cached fallback)."""
+    app_settings: Settings | None = getattr(request.app.state, "settings", None)
+    return app_settings if app_settings is not None else get_settings()
 
 
 def get_db_engine(request: Request) -> AsyncEngine:
@@ -32,3 +35,12 @@ async def get_database_health_status(
 ) -> bool:
     """Check whether PostgreSQL is reachable."""
     return await check_database_health(engine)
+
+
+def get_document_service(
+    session: Annotated[AsyncSession, Depends(get_db)],
+    settings: Annotated[Settings, Depends(get_app_settings)],
+) -> DocumentService:
+    """Construct a request-scoped DocumentService with repository and settings."""
+    repository = DocumentRepository(session=session)
+    return DocumentService(repository=repository, settings=settings)

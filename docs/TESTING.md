@@ -21,10 +21,14 @@ tests/
 ├── conftest.py          # Shared FastAPI app, settings, and TestClient fixtures
 ├── unit/                # Fast isolated unit tests (no live DB, Redis, or external APIs)
 │   ├── test_config.py
+│   ├── test_document_validation.py
 │   ├── test_error_handling.py
 │   ├── test_health.py
 │   └── test_logging.py
-└── integration/         # Added in Milestone 2+ for PostgreSQL, Alembic, ARQ, and E2E flows
+└── integration/         # PostgreSQL + pgvector, Alembic migrations, and Document API tests
+    ├── conftest.py
+    ├── test_documents_api.py
+    └── test_migrations.py
 ```
 
 ---
@@ -36,6 +40,11 @@ Run unit tests (no database required):
 .\.venv\Scripts\pytest.exe tests/unit -m unit
 ```
 
+Run integration tests (requires running `veridoc-postgres`; automatically creates/migrates `veridoc_test` on `localhost:5434` unless `VERIDOC_TEST_DATABASE_URL` is set):
+```powershell
+.\.venv\Scripts\pytest.exe tests/integration -m integration
+```
+
 Run the full test suite:
 ```powershell
 .\.venv\Scripts\pytest.exe
@@ -43,8 +52,8 @@ Run the full test suite:
 
 Run lint and formatting checks:
 ```powershell
-.\.venv\Scripts\ruff.exe check app tests
-.\.venv\Scripts\ruff.exe format --check app tests
+.\.venv\Scripts\ruff.exe check app tests migrations
+.\.venv\Scripts\ruff.exe format --check app tests migrations
 ```
 
 ---

@@ -20,11 +20,13 @@ pip install -e ".[dev]"
 tests/
 ├── conftest.py          # Shared FastAPI app, settings, and TestClient fixtures
 ├── unit/                # Fast isolated unit tests (no live DB, Redis, or external APIs)
+│   ├── test_chunker.py
 │   ├── test_config.py
 │   ├── test_document_validation.py
 │   ├── test_error_handling.py
 │   ├── test_health.py
-│   └── test_logging.py
+│   ├── test_logging.py
+│   └── test_pdf_parser.py
 └── integration/         # PostgreSQL + pgvector, Alembic migrations, and Document API tests
     ├── conftest.py
     ├── test_documents_api.py

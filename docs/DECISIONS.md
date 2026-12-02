@@ -55,3 +55,9 @@
   - Evaluation results separate compact list summaries (`GET /api/v1/evaluations/results`) from per-run diagnostics (`GET /api/v1/evaluations/results/{run_id}`), implemented in Milestone 9.
   - The `pgvector` HNSW index (`ix_document_chunks_embedding_hnsw`) is added in Milestone 4 after embedding generation is wired, rather than prematurely on an empty vector pipeline.
 - **Rationale**: Keeps dependency resolution predictable across ML/evaluation tooling (`ragas`, `torch`, `sentence-transformers`) while ensuring API and DB documentation never misrepresent staged milestone capabilities.
+
+## ADR-012: Structure-Aware Per-Page Chunking Defaults (`1000` / `150` chars)
+- **Decision**: Use `StructureAwareChunker` with configurable defaults `CHUNK_SIZE_CHARS=1000` and `CHUNK_OVERLAP_CHARS=150`, splitting each PDF page independently along paragraph (`\n\n`), line (`\n`), sentence, and word boundaries without ever merging text across page boundaries.
+- **Alternatives Considered**: Cross-page sliding windows (risks ambiguous `page_number` provenance during citation verification), fixed character slicing (splits mid-sentence/mid-identifier), model-coupled BPE tokenizers inside Milestone 3.
+- **Rationale**: Keeping chunks per-page preserves exact `page_number` provenance for deterministic citation checks (`ADR-008`), and ~1000 characters (~150–250 words) fits comfortably within `BAAI/bge-small-en-v1.5`'s 512-token limit.
+- **Documented Limitations**: Character-based sizing is an approximation of model token counts; multi-column layouts or dense tables extracted via PyMuPDF `get_text("text")` may lose spatial column alignment; image-only/scanned PDFs without an embedded text layer raise `EmptyPDFError` (OCR is out of initial scope).

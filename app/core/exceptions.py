@@ -121,6 +121,45 @@ class ServiceUnavailableError(VeriDocError):
         )
 
 
+class PDFParsingError(VeriDocError):
+    """Base error raised when extracting text from a PDF document fails."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: str = ErrorCode.PDF_CORRUPTED,
+        details: Any = None,
+    ) -> None:
+        super().__init__(
+            message,
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            code=code,
+            details=details,
+        )
+
+
+class EncryptedPDFError(PDFParsingError):
+    """Raised when an uploaded PDF requires a password or cannot be decrypted."""
+
+    def __init__(self, message: str = "PDF is encrypted and cannot be processed.") -> None:
+        super().__init__(message, code=ErrorCode.PDF_ENCRYPTED)
+
+
+class EmptyPDFError(PDFParsingError):
+    """Raised when a PDF has zero pages or no extractable text."""
+
+    def __init__(self, message: str = "PDF contains no extractable text.") -> None:
+        super().__init__(message, code=ErrorCode.PDF_EMPTY)
+
+
+class CorruptedPDFError(PDFParsingError):
+    """Raised when a PDF file is malformed or unreadable."""
+
+    def __init__(self, message: str = "PDF file is corrupted or unreadable.") -> None:
+        super().__init__(message, code=ErrorCode.PDF_CORRUPTED)
+
+
 def _error_json_response(
     *,
     status_code: int,

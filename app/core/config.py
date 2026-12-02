@@ -4,7 +4,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Annotated
 
-from pydantic import Field, SecretStr, field_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.core.constants import Environment, LogFormat
@@ -43,6 +43,16 @@ class Settings(BaseSettings):
     storage_dir: Path = Field(default=Path("storage"))
     max_upload_size_mb: Annotated[int, Field(ge=1, le=200)] = 20
     embedding_dimension: Annotated[int, Field(ge=1)] = 384
+
+    chunk_size_chars: Annotated[int, Field(ge=100, le=10000)] = 1000
+    chunk_overlap_chars: Annotated[int, Field(ge=0, le=2000)] = 150
+
+    @model_validator(mode="after")
+    def validate_chunk_settings(self) -> "Settings":
+        """Ensure chunk overlap is strictly smaller than chunk size."""
+        if self.chunk_overlap_chars >= self.chunk_size_chars:
+            raise ValueError("chunk_overlap_chars must be less than chunk_size_chars")
+        return self
 
     @property
     def max_upload_size_bytes(self) -> int:

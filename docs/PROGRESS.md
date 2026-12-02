@@ -1,17 +1,33 @@
 # Progress Log — VeriDoc
 
 ## Current Status
-- **Active Phase**: Milestone 2 Complete (Awaiting Approval for Milestone 3)
+- **Active Phase**: Milestone 3 Complete (Awaiting Approval for Milestone 4)
 - **Branch**: `main`
-- **Implemented Code**: Foundation package (`app/`), Alembic migrations (`migrations/`), SQLAlchemy ORM models (`documents`, `document_chunks`, `ingestion_jobs`), Document Management API (`/api/v1/documents`), and unit + integration tests (`tests/`).
+- **Implemented Code**: Foundation package (`app/`), Alembic migrations (`migrations/`), SQLAlchemy ORM models, Document Management API (`/api/v1/documents`), PyMuPDF PDF parser (`app/ingestion/pdf_parser.py`), structure-aware chunker (`app/ingestion/chunker.py`), and unit + integration tests (`tests/`).
 
 ---
 
 ## Milestone History
 
-### Milestone 2 — Database and Document Management
-- **Status**: Completed (Awaiting Approval for Milestone 3)
+### Milestone 3 — PDF Parsing and Chunking
+- **Status**: Completed (Awaiting Approval for Milestone 4)
 - **Date**: 2026-12-02
+- **Summary**:
+  - Added `pymupdf==1.25.5` to `pyproject.toml` and installed into `.venv`.
+  - Added configurable `CHUNK_SIZE_CHARS=1000` and `CHUNK_OVERLAP_CHARS=150` settings in `app/core/config.py` and `.env.example` (validating `chunk_overlap_chars < chunk_size_chars`), and documented defaults/limitations in `docs/DECISIONS.md` (`ADR-012`).
+  - Implemented `PyMuPDFParser` and `normalize_extracted_text` (`app/ingestion/pdf_parser.py`) preserving 1-indexed `page_number` and handling missing (`PDF_FILE_NOT_FOUND`), corrupted (`CorruptedPDFError`), encrypted (`EncryptedPDFError`), and empty/zero-text (`EmptyPDFError`) PDFs safely.
+  - Implemented `StructureAwareChunker` (`app/ingestion/chunker.py`) splitting per-page along paragraph, line, sentence, word, and fallback character boundaries with bounded word-aligned overlap, sequential `chunk_index`, `page_number`, `document_id`, and `token_count`.
+- **Tests & Checks Run**:
+  - `pytest`: 42 passed, 0 failed, 0 skipped (33 unit tests including 11 new parser/chunker tests + 9 PostgreSQL integration tests).
+  - `ruff check app tests migrations` and `ruff format --check app tests migrations`: passed.
+- **Known Limitations / Notes**:
+  - Character-based chunk sizing approximates token limits; OCR for scanned image-only PDFs is out of initial scope (`EmptyPDFError`).
+  - Embeddings (`BAAI/bge-small-en-v1.5`) and asynchronous ingestion are scheduled for Milestones 4 and 5.
+
+### Milestone 2 — Database and Document Management
+- **Status**: Completed (Pushed to `origin/main`)
+- **Date**: 2026-12-02
+- **Commit**: `8056c27eddd99dcaab3e0b9969eddfed0698c688` (`8056c27`)
 - **Summary**:
   - Added `alembic==1.14.1`, `pgvector==0.3.6`, and `python-multipart==0.0.20` to `pyproject.toml` and installed into `.venv`.
   - Configured async Alembic (`alembic.ini`, `migrations/env.py`) and created initial migration `0001_initial_document_tables` enabling `vector` (`pgvector`) and creating `documents`, `document_chunks` (with `vector(384)` and `TSVECTOR` + `GIN` index), `ingestion_jobs`, check/FK cascade constraints, and `veridoc_set_updated_at()` `BEFORE UPDATE` triggers.
@@ -69,7 +85,6 @@
 ---
 
 ## Remaining Milestones
-- Milestone 3: PDF Parsing and Chunking
 - Milestone 4: Embeddings and Vector Storage
 - Milestone 5: Asynchronous Ingestion
 - Milestone 6: Hybrid Retrieval

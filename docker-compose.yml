@@ -8,7 +8,7 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-veridoc}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-veridoc_dev_password}
     ports:
-      - "5432:5432"
+      - "${POSTGRES_PORT:-5434}:5432"
     volumes:
       - veridoc_pgdata:/var/lib/postgresql/data
     healthcheck:

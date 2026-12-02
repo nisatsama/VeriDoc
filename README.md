@@ -92,6 +92,9 @@ uvicorn app.main:app --reload
 cp .env.example .env
 docker compose up --build
 ```
+- `postgres` exposes container port `5432` on host port `${POSTGRES_PORT:-5434}` (`5434` by default to avoid colliding with an existing local PostgreSQL instance on `5432`).
+- The `api` container connects internally over the Compose network to `postgres:5432` and serves HTTP on `http://localhost:8000` (`GET /health`).
+- If running `uvicorn` directly on the host instead of inside Docker, set `DATABASE_URL=postgresql+asyncpg://veridoc:veridoc_dev_password@localhost:5434/veridoc` in `.env` (matching `POSTGRES_PORT`).
 
 ---
 

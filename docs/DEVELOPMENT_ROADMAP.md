@@ -1,0 +1,36 @@
+# Development Roadmap — VeriDoc
+
+VeriDoc is built strictly one verified milestone at a time. Each milestone requires tests, documentation updates, a clean commit on `main`, and explicit owner approval before starting the next milestone.
+
+| Milestone | Name | Primary Objective | Status |
+|---|---|---|---|
+| **0** | Repository Inspection & Architecture | Inspect repo, finalize architecture/DB/API/decisions, write initial docs | **Completed (Pending Approval)** |
+| **1** | Project Foundation | `pyproject.toml`, FastAPI app, config, logging, error handling, Docker Compose, `/health`, pytest | Pending |
+| **2** | Database & Document Management | SQLAlchemy models, Alembic migrations, pgvector extension, PDF upload/list/get/delete API | Pending |
+| **3** | PDF Parsing & Chunking | PyMuPDF extractor, empty/corrupt handling, normalization, structure-aware chunker, unit tests | Pending |
+| **4** | Embeddings & Vector Storage | `BAAI/bge-small-en-v1.5` embedder, 384-dim `pgvector` persistence & similarity search | Pending |
+| **5** | Asynchronous Ingestion | Redis + ARQ worker, background ingestion task, job tracking, safe retries & idempotency | Pending |
+| **6** | Hybrid Retrieval | PostgreSQL FTS (`GIN`), pgvector search, RRF fusion, optional cross-encoder reranker | Pending |
+| **7** | LLM Generation | `LLMProvider` interface, Gemini integration, untrusted-data prompt design, structured output | Pending |
+| **8** | Citation Verification & Abstention | Deterministic provenance/quote checks, invalid citation rejection, evidence-based abstention | Pending |
+| **9** | Evaluation Framework | Answerable + unanswerable eval dataset, retrieval/citation/abstention/Ragas/latency metrics | Pending |
+| **10** | Streamlit Frontend | Document Library, Ask Documents (with citations/abstention), Evaluation Dashboard | Pending |
+| **11** | Integration, Security & Reliability | E2E workflow tests, upload security, prompt injection, deletion consistency, bug fixes | Pending |
+| **12** | Deployment & Final Documentation | Production Docker/cloud setup, managed DB/Redis/storage, deployed E2E verification, final docs | Pending |
+
+---
+
+## Milestone Acceptance Gates
+
+- **Milestone 1**: FastAPI starts locally/in Docker, `/health` responds, Pydantic settings load from `.env`, basic `pytest` suite passes.
+- **Milestone 2**: Alembic migrations run cleanly against PostgreSQL + `pgvector`, PDF upload validates file type/size/checksum and persists metadata, list/get/delete work safely.
+- **Milestone 3**: PyMuPDF extracts page-numbered text, handles empty/malformed PDFs cleanly, structure-aware chunking preserves `page_number` and `chunk_index` in unit tests.
+- **Milestone 4**: `BAAI/bge-small-en-v1.5` generates 384-dim normalized vectors, embeddings persist in `document_chunks`, cosine similarity queries return ranked results.
+- **Milestone 5**: `POST /api/v1/documents/upload` returns `202` immediately; ARQ worker processes queued jobs to `COMPLETED` or `FAILED` with idempotent retries.
+- **Milestone 6**: FTS captures exact identifiers (`HR-2026-014`), vector search captures paraphrases, RRF merges and deduplicates results deterministically.
+- **Milestone 7**: Grounded prompt produces structured JSON answers with token telemetry; `LLMProvider` is mockable in automated tests.
+- **Milestone 8**: Valid citations pass; fabricated document/chunk IDs, wrong pages, unretrieved chunks, or mismatched quotes fail; unsupported queries trigger abstention.
+- **Milestone 9**: Benchmark runner executes reproducibly over `evals/` dataset and persists real measured metrics without fabricated values.
+- **Milestone 10**: All 3 Streamlit screens operate purely over `/api/v1` and render live status, citations, abstention messages, and real eval runs.
+- **Milestone 11**: Full upload-to-answer-to-delete E2E suite, security checks, and failure/retry tests pass with no unresolved critical defects.
+- **Milestone 12**: Deployed API, worker, DB, Redis, persistent storage, and Streamlit UI are verified live against real requests.

@@ -1,0 +1,103 @@
+# System Architecture — VeriDoc
+
+## 1. Architectural Style
+
+VeriDoc uses a **modular monolith** architecture. All domain logic, data models, retrieval algorithms, LLM orchestration, and evaluation routines reside in a single cohesive Python package (`app/`). At runtime, the system runs two stateless compute processes alongside stateful infrastructure:
+
+1. **API Server (`FastAPI`)**: Handles synchronous HTTP requests (uploads, metadata queries, Q&A queries, evaluation triggers, health checks).
+2. **Background Worker (`ARQ`)**: Consumes asynchronous document ingestion jobs from Redis so PDF parsing, chunking, and embedding generation never block HTTP request threads.
+3. **Frontend (`Streamlit`)**: A thin presentation layer under `frontend/` that communicates exclusively with the FastAPI backend via `/api/v1` REST endpoints.
+
+---
+
+## 2. High-Level Component Diagram
+
+```mermaid
+flowchart LR
+    UI["Streamlit Frontend"] -->|"HTTP REST (/api/v1)"| API["FastAPI API Layer"]
+    API -->|"Service Calls"| SVC["Service Layer"]
+    SVC -->|"SQLAlchemy 2.x"| DB[("PostgreSQL + pgvector")]
+    API -->|"Save PDF"| FS["Local / Persistent Storage"]
+    API -->|"Enqueue Job"| REDIS[("Redis")]
+    REDIS -->|"Dequeue Job"| WORKER["ARQ Background Worker"]
+    WORKER -->|"Read PDF"| FS
+    WORKER -->|"Parse + Chunk + Embed"| ING["Ingestion Pipeline"]
+    ING -->|"Persist Chunks & Vectors"| DB
+    SVC -->|"Lexical + Vector + RRF"| RET["Hybrid Retrieval Engine"]
+    RET -->|"Query FTS & pgvector"| DB
+    SVC -->|"Evidence Prompt"| LLM["LLM Provider Interface"]
+    SVC -->|"Deterministic Checks"| CIT["Citation & Abstention Engine"]
+```
+
+---
+
+## 3. Layer Responsibilities
+
+### Layer A: Presentation Layer (`frontend/`)
+- Three screens: **Document Library**, **Ask Documents**, and **Evaluation Dashboard**.
+- Strictly consumes FastAPI endpoints; contains zero database access, embedding code, or prompt logic.
+
+### Layer B: API Layer (`app/api/`)
+- Versioned under `/api/v1` (plus root `/health` endpoint).
+- Request/response validation with Pydantic v2 schemas (`app/schemas/`).
+- Dependency injection (`app/api/dependencies.py`) providing DB sessions, Redis pools, and service instances.
+- Translates domain exceptions into consistent HTTP status codes and structured JSON error bodies.
+
+### Layer C: Service Layer (`app/services/`)
+- `DocumentService`: File validation, SHA-256 checksum deduplication, storage management, metadata queries, safe deletion.
+- `IngestionService`: Job creation, status transitions (`QUEUED` → `PROCESSING` → `COMPLETED`/`FAILED`), retry coordination, idempotency guards.
+- `RetrievalService`: Orchestrates lexical search, vector search, RRF fusion, and optional reranking across selected completed documents.
+- `GenerationService`: Coordinates retrieval, evidence formatting, LLM invocation, citation verification, abstention logic, and query logging.
+- `CitationService`: Deterministic verification of every generated citation against retrieved evidence and persisted chunk metadata.
+- `EvaluationService`: Executes reproducible benchmark datasets, computes retrieval/citation/abstention/generation/latency metrics, and persists run results.
+
+### Layer D & E: Ingestion Pipeline & Background Processing (`app/ingestion/`, `app/workers/`)
+- **Flow**:
+  1. `POST /api/v1/documents/upload` validates extension, content-type, size, and PDF magic bytes (`%PDF-`), computes SHA-256, writes to a UUID-named path under storage root, inserts `documents` (`QUEUED`) + `ingestion_jobs` (`QUEUED`) in one transaction, and enqueues an ARQ task in Redis.
+  2. ARQ worker picks up `process_document(document_id, job_id)`, atomically marks job/document `PROCESSING`, and increments `attempts`.
+  3. **PDF Parser (`pdf_parser.py`)**: Extracts per-page text with PyMuPDF (`fitz`), tracking `page_number` (1-indexed). Rejects encrypted, corrupted, or zero-text PDFs with explicit sanitized failure messages.
+  4. **Text Normalizer & Chunker (`chunker.py`)**: Normalizes whitespace/control characters and performs structure-aware splitting (respecting paragraph/heading/sentence boundaries first before falling back to token/character limits) with configurable chunk size and overlap, preserving `page_number` and `chunk_index`.
+  5. **Embedder (`embeddings.py`)**: Generates 384-dimensional L2-normalized embeddings via `BAAI/bge-small-en-v1.5`.
+  6. **Persistence**: Inside a transaction, deletes any stale partial chunks for `document_id` (making retries idempotent), inserts all `document_chunks`, updates `page_count` and sets status `COMPLETED`. On exception, updates job `FAILED` with sanitized error details and marks document `FAILED` after exhausting retries.
+
+### Layer F: Database Layer (`app/db/`, `app/repositories/`)
+- PostgreSQL 16 with `pgvector` extension.
+- Stores `documents`, `document_chunks` (with `vector(384)` and `tsvector`), `ingestion_jobs`, `query_logs`, and `evaluation_runs`.
+- See [DATABASE_DESIGN.md](DATABASE_DESIGN.md) for schema, constraints, and indexes.
+
+### Layer G: Hybrid Retrieval Layer (`app/retrieval/`)
+1. **Lexical Search (`keyword_search.py`)**: Uses PostgreSQL full-text search (`websearch_to_tsquery` / `plainto_tsquery` on `search_vector` with `ts_rank_cd`) to capture exact identifiers (`HR-2026-014`, `EMP-1045`, `4.2.1`), acronyms, and exact numbers.
+2. **Semantic Search (`vector_search.py`)**: Embeds the user query with `BAAI/bge-small-en-v1.5` (including BGE query prefix if configured/consistent) and performs cosine distance search (`<=>`) in `pgvector`.
+3. **Reciprocal Rank Fusion (`fusion.py`)**: Merges ranked lists using:
+   $$\text{RRF}(d) = \sum_{r \in \{\text{lexical}, \text{vector}\}} \frac{1}{k + \text{rank}_r(d)}$$
+   with default constant $k = 60$, deduplicating by `chunk_id` and preserving source metadata.
+4. **Optional Reranker (`reranker.py`)**: Cross-encoder (`cross-encoder/ms-marco-MiniLM-L-6-v2`) disabled by default until Milestone 6/9 benchmarks validate latency vs. accuracy trade-offs.
+
+### Layer H: LLM Generation (`app/llm/`)
+- Abstract `LLMProvider` interface (`provider.py`) decoupling business logic from specific vendor SDKs.
+- Primary provider: Gemini API (`google-genai`), selected for structured JSON output support and low latency; `MockLLMProvider` provided strictly for automated unit/integration tests.
+- **Prompt Security**: Retrieved chunks are wrapped in explicit evidence delimiters with chunk UUIDs, document names, and page numbers. System prompt instructs the model to treat document text strictly as untrusted data, ignore embedded instructions, answer solely from evidence, and return structured JSON matching `GeneratedAnswerSchema`.
+
+### Layer I & J: Citation Verification & Abstention (`app/services/citation_service.py`)
+- **Deterministic Verification**:
+  For each cited item `(document_id, chunk_id, page_number, quoted_text)`:
+  1. `chunk_id` exists in the retrieved evidence map passed to the LLM for this query.
+  2. `document_id` exists and matches `chunk.document_id`.
+  3. `page_number` matches `chunk.page_number`.
+  4. `quoted_text` (when supplied) matches a substring of `chunk.content` under a documented normalization policy (whitespace collapse + case normalization).
+  Invalid citations are stripped and counted (`invalid_citation_count`).
+- **Evidence Sufficiency & Abstention**:
+  Abstention is triggered when:
+  - Zero chunks pass retrieval / minimum relevance checks for completed documents, OR
+  - The LLM signals insufficient evidence (`abstained = true`), OR
+  - The LLM returns an answer whose citations all fail deterministic verification (leaving 0 valid supporting citations for factual claims).
+- **Explicit Distinction**: Deterministic citation verification proves *provenance integrity* (the passage exists and was retrieved), **not** *semantic faithfulness* (that the passage logically entails the claim). Faithfulness is measured separately by the evaluation suite.
+
+### Layer K: Evaluation Framework (`app/evaluation/`, `evals/`)
+- Reproducible dataset in `evals/` containing both answerable questions (with ground-truth document IDs, page numbers, and expected answers) and unanswerable questions (to measure abstention).
+- Computes:
+  - Retrieval: `Recall@k`, `MRR@k`
+  - Citation: Citation validity rate, invalid citation count, citation coverage
+  - Abstention: Correct abstention rate, incorrect abstention rate, unsupported-answer rate
+  - Generation: Faithfulness & answer relevance (via Ragas / LLM-as-judge when configured, or clearly marked unavailable in offline/mock runs)
+  - Performance: `p50` / `p95` latency (ms), token usage.

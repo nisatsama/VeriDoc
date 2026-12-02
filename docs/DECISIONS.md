@@ -1,0 +1,49 @@
+# Engineering Decisions (ADR Log) — VeriDoc
+
+## ADR-001: Modular Monolith over Microservices
+- **Decision**: Build VeriDoc as a single Python codebase (`app/`) running an API process (`FastAPI`) and a background worker process (`ARQ`), backed by PostgreSQL and Redis.
+- **Alternatives Considered**: Separate ingestion microservice, Kafka event bus, dedicated vector database service.
+- **Rationale**: A modular monolith avoids distributed-system operational overhead, keeps domain schemas/models DRY, simplifies testing, and stays appropriate for an engineering portfolio and early production system.
+
+## ADR-002: PostgreSQL + `pgvector` + PostgreSQL FTS over Separate Vector DB
+- **Decision**: Use PostgreSQL 16 as both the relational store (`documents`, `ingestion_jobs`, `query_logs`, `evaluation_runs`) and the retrieval store (`pgvector` `vector(384)` + `tsvector`/`GIN`).
+- **Alternatives Considered**: Qdrant, Chroma, Pinecone, or Elasticsearch alongside PostgreSQL.
+- **Rationale**: Keeping relational metadata, vector embeddings, and full-text search in one ACID database guarantees transactional consistency (e.g., cascade deletes never leave orphan vectors in an external index) and simplifies local Docker Compose and deployment.
+
+## ADR-003: Asynchronous Ingestion with Redis + ARQ
+- **Decision**: Use Redis and `ARQ` (async Python job queue) for background PDF parsing, chunking, and embedding.
+- **Alternatives Considered**: FastAPI `BackgroundTasks`, Celery.
+- **Rationale**: FastAPI `BackgroundTasks` runs inside the API process and loses jobs on container restart; Celery adds heavier worker/serialization complexity for an async codebase. `ARQ` is lightweight, `asyncio`-native, and integrates cleanly with our async SQLAlchemy stack.
+
+## ADR-004: Async SQLAlchemy 2.x (`asyncpg`)
+- **Decision**: Use SQLAlchemy 2.x async engine with `asyncpg` for the API and ARQ worker, and Alembic for schema migrations.
+- **Alternatives Considered**: Sync SQLAlchemy (`psycopg2`) with threadpool offloading.
+- **Rationale**: Both FastAPI and ARQ are async-first; native async DB access avoids threadpool exhaustion under concurrent retrieval and ingestion workloads.
+
+## ADR-005: Embedding Model `BAAI/bge-small-en-v1.5` (384 dimensions)
+- **Decision**: Standardize initially on `BAAI/bge-small-en-v1.5` via `sentence-transformers` with L2 normalization and cosine distance (`vector_cosine_ops`).
+- **Alternatives Considered**: OpenAI `text-embedding-3-small` (external API cost/latency), `all-MiniLM-L6-v2` (weaker retrieval benchmark scores), `bge-large` (heavier RAM/CPU footprint).
+- **Rationale**: `bge-small-en-v1.5` runs locally without per-token API fees, fits comfortably in modest container memory, and has strong English retrieval quality. Dimension `384` is explicitly enforced in the schema.
+
+## ADR-006: Hybrid Retrieval with Reciprocal Rank Fusion ($k=60$) and Deferred Reranker
+- **Decision**: Combine PostgreSQL FTS and `pgvector` similarity using RRF ($k=60$). Keep `cross-encoder/ms-marco-MiniLM-L-6-v2` optional and disabled by default until Milestone 6/9 benchmarks quantify its benefit vs. CPU latency.
+- **Alternatives Considered**: Pure vector search, linear score weighting (fragile across uncalibrated BM25/FTS vs. cosine scales).
+- **Rationale**: FTS handles exact IDs/acronyms (`HR-2026-014`, `4.2.1`) while vectors handle paraphrases. RRF is scale-invariant and requires no brittle score-calibration tuning.
+- **FTS Tokenization Note**: PostgreSQL `'english'` configuration stems words and splits hyphenated identifiers into component lexemes. During Milestone 6, we will test exact-identifier retrieval (`HR-2026-014`, `EMP-1045`) and decide whether to supplement `'english'` `search_vector` with a `'simple'`/`ILIKE` exact-match fallback if hyphenated/alphanumeric codes require stricter ranking.
+
+## ADR-007: Primary LLM Provider & Test Isolation
+- **Decision**: Define an abstract `LLMProvider` interface (`app/llm/provider.py`). Implement Gemini API (`google-genai`) as the initial live provider, and `MockLLMProvider` exclusively for automated tests.
+- **Alternatives Considered**: Hardcoding SDK calls inside services, using LangChain abstractions everywhere.
+- **Rationale**: A thin, explicit provider interface keeps prompts, structured JSON parsing, retries, and token accounting transparent, debuggable, and mockable without external API costs during CI/pytest runs.
+
+## ADR-008: Deterministic Citation Verification Separated from Faithfulness Evaluation
+- **Decision**: Implement deterministic verification checking document existence, chunk existence/ownership, retrieved-evidence membership, page match, and normalized quote substring match; keep semantic faithfulness measurement in the Milestone 9 evaluation pipeline.
+- **Rationale**: Deterministic verification guarantees provenance integrity (eliminating fabricated IDs/pages), but cannot prove logical entailment. Documenting and testing both layers separately prevents misleading reliability claims.
+
+## ADR-009: Single-Workspace Demo Scope (No Multi-Tenant Auth in Initial Release)
+- **Decision**: Omit user accounts and multi-tenant isolation in the initial release so the platform can be evaluated and demonstrated cleanly without login barriers, while enforcing strict upload validation, path-traversal protection, and configurable size limits.
+- **Rationale**: Adding partial auth without true tenant-scoped authorization boundaries creates false security guarantees. Multi-user auth/ownership is deferred as an explicit future enhancement.
+
+## ADR-010: SHA-256 Deduplication & Delete Ordering
+- **Decision**: Enforce a unique `checksum` on `documents` (returning `409 Conflict` with existing `document_id` on duplicate upload). On deletion, commit the DB cascade delete first, then remove the stored PDF file.
+- **Rationale**: Prevents duplicate embedding compute for identical files, and deleting DB records before disk cleanup ensures live queries never point to a deleted file if a disk operation fails.

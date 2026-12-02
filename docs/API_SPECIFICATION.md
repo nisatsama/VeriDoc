@@ -1,0 +1,241 @@
+# API Specification — VeriDoc
+
+All application endpoints are versioned under `/api/v1`, except infrastructure health checks at `/health`. Request and response payloads use JSON (`application/json`) validated via **Pydantic v2**, except file uploads (`multipart/form-data`).
+
+---
+
+## 1. Error Response Format
+
+All `4xx` and `5xx` errors return a consistent envelope:
+
+```json
+{
+  "error": {
+    "code": "DOCUMENT_NOT_FOUND",
+    "message": "Document with ID '...' was not found.",
+    "details": null
+  }
+}
+```
+
+Internal stack traces, database connection strings, and API secrets are never returned to clients.
+
+---
+
+## 2. Health Endpoints
+
+### `GET /health`
+Checks API liveness and downstream readiness (PostgreSQL and Redis).
+
+- **Response `200 OK`** (all checks healthy) or **`503 Service Unavailable`** (critical dependency down):
+```json
+{
+  "status": "ok",
+  "checks": {
+    "database": "ok",
+    "redis": "ok"
+  }
+}
+```
+*(In Milestone 1, before Redis is wired in Milestone 5, Redis may report `"not_configured"` or be checked once Redis is enabled.)*
+
+---
+
+## 3. Document Endpoints (`/api/v1/documents`)
+
+### `POST /api/v1/documents/upload`
+Uploads a PDF document, stores it safely, creates document + ingestion job records, and enqueues asynchronous processing.
+
+- **Request**: `multipart/form-data` with field `file` (`.pdf`, valid PDF header `%PDF-`, size `<= MAX_UPLOAD_SIZE_MB`).
+- **Response `202 Accepted`** (or `201 Created` when synchronous pre-queue step succeeds; standardized on **`202 Accepted`** since ingestion is asynchronous):
+```json
+{
+  "document_id": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+  "job_id": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+  "filename": "hr_policy_2026.pdf",
+  "checksum": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "file_size": 245120,
+  "status": "QUEUED",
+  "created_at": "2026-12-02T09:00:00Z"
+}
+```
+- **Error Responses**:
+  - `400 Bad Request` (`INVALID_FILE_TYPE`, `INVALID_PDF_HEADER`, `EMPTY_FILE`)
+  - `409 Conflict` (`DUPLICATE_DOCUMENT`, includes existing `document_id` in `details`)
+  - `413 Content Too Large` (`FILE_TOO_LARGE`)
+
+### `GET /api/v1/documents`
+Returns the document library ordered by `created_at DESC`.
+
+- **Query Parameters**: `status` (optional filter), `limit` (default `50`, max `100`), `offset` (default `0`).
+- **Response `200 OK`**:
+```json
+{
+  "items": [
+    {
+      "id": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+      "filename": "hr_policy_2026.pdf",
+      "file_size": 245120,
+      "content_type": "application/pdf",
+      "status": "COMPLETED",
+      "page_count": 14,
+      "created_at": "2026-12-02T09:00:00Z",
+      "updated_at": "2026-12-02T09:00:04Z"
+    }
+  ],
+  "total": 1
+}
+```
+
+### `GET /api/v1/documents/{document_id}`
+Returns metadata for a single document.
+
+- **Response `200 OK`**: Single document object (same schema as items above).
+- **Error `404 Not Found`**: `DOCUMENT_NOT_FOUND`.
+
+### `GET /api/v1/documents/{document_id}/status`
+Returns current document status and latest ingestion job state.
+
+- **Response `200 OK`**:
+```json
+{
+  "document_id": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+  "document_status": "PROCESSING",
+  "job_id": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+  "job_status": "PROCESSING",
+  "attempts": 1,
+  "error_message": null,
+  "started_at": "2026-12-02T09:00:01Z",
+  "completed_at": null
+}
+```
+
+### `DELETE /api/v1/documents/{document_id}`
+Deletes a document, cascades removal of `document_chunks` and `ingestion_jobs`, and removes the stored PDF file.
+
+- **Response `204 No Content`**
+- **Error `404 Not Found`**: `DOCUMENT_NOT_FOUND`
+
+---
+
+## 4. Chat / Query Endpoints (`/api/v1/chat`)
+
+### `POST /api/v1/chat/query`
+Answers a natural-language question grounded in completed uploaded documents.
+
+- **Request**:
+```json
+{
+  "question": "When can an employee start taking paid leave?",
+  "document_ids": ["3fa85f64-5717-4562-b3fc-2c963f66afa6"],
+  "top_k": 5,
+  "use_reranker": false
+}
+```
+  - `question`: non-empty string (`min_length=1`, `max_length=2000`).
+  - `document_ids`: optional list of UUIDs; if omitted or empty, searches across all `COMPLETED` documents.
+  - `top_k`: optional integer (`1..20`, default from config).
+  - `use_reranker`: optional boolean (default `false`).
+
+- **Response `200 OK`**:
+```json
+{
+  "query_id": "a1b2c3d4-...",
+  "question": "When can an employee start taking paid leave?",
+  "answer": "Employees become eligible for paid leave after completing twelve months of continuous service.",
+  "abstained": false,
+  "abstention_reason": null,
+  "citations": [
+    {
+      "document_id": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+      "filename": "hr_policy_2026.pdf",
+      "chunk_id": "9f8e7d6c-...",
+      "page_number": 3,
+      "quoted_text": "Employees are eligible for paid leave after completing twelve months of continuous service."
+    }
+  ],
+  "evidence": [
+    {
+      "chunk_id": "9f8e7d6c-...",
+      "document_id": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+      "filename": "hr_policy_2026.pdf",
+      "page_number": 3,
+      "content": "Employees are eligible for paid leave after completing twelve months of continuous service.",
+      "rrf_score": 0.0328
+    }
+  ],
+  "metadata": {
+    "latency_ms": 420,
+    "invalid_citation_count": 0,
+    "token_usage": {
+      "prompt_tokens": 512,
+      "completion_tokens": 48,
+      "total_tokens": 560,
+      "model": "gemini-2.5-flash"
+    }
+  }
+}
+```
+- **Error Responses**:
+  - `400 Bad Request` (`NO_READY_DOCUMENTS` when selected documents are not `COMPLETED` or none exist)
+  - `422 Unprocessable Entity` (validation errors)
+  - `502 Bad Gateway` / `504 Gateway Timeout` (LLM provider failure/timeout)
+
+### `GET /api/v1/chat/history`
+Returns recent query logs (`limit` default `20`, max `100`).
+
+- **Response `200 OK`**:
+```json
+{
+  "items": [
+    {
+      "id": "a1b2c3d4-...",
+      "question": "When can an employee start taking paid leave?",
+      "answer": "...",
+      "abstained": false,
+      "citations": [],
+      "latency_ms": 420,
+      "created_at": "2026-12-02T09:05:00Z"
+    }
+  ],
+  "total": 1
+}
+```
+
+---
+
+## 5. Evaluation Endpoints (`/api/v1/evaluations`)
+
+### `POST /api/v1/evaluations/run`
+Triggers a benchmark run against the evaluation dataset.
+
+- **Request**:
+```json
+{
+  "dataset_name": "default",
+  "top_k": 5,
+  "use_reranker": false,
+  "run_llm_faithfulness": false
+}
+```
+- **Response `200 OK`**: Returns the persisted `evaluation_runs` record with computed metrics (`retrieval`, `citation`, `abstention`, `generation`, `latency`).
+
+### `GET /api/v1/evaluations/results`
+Lists persisted evaluation runs ordered by `created_at DESC`.
+
+- **Response `200 OK`**:
+```json
+{
+  "items": [
+    {
+      "id": "e1f2a3b4-...",
+      "dataset_name": "default",
+      "status": "COMPLETED",
+      "config": {},
+      "metrics": {},
+      "created_at": "2026-12-02T09:10:00Z"
+    }
+  ],
+  "total": 1
+}
+```

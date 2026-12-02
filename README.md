@@ -1,0 +1,94 @@
+# VeriDoc
+
+**AI-Powered Document Intelligence & Trustworthy Retrieval-Augmented Generation (RAG) Platform**
+
+> [!NOTE]
+> **Project Status**: Milestone 0 (Architecture & Design) is complete. Implementation follows an incremental, milestone-gated roadmap tracked in [docs/PROGRESS.md](docs/PROGRESS.md).
+
+VeriDoc is an asynchronous, citation-enforced document intelligence platform that combines PostgreSQL full-text search, `pgvector` semantic retrieval, Reciprocal Rank Fusion (RRF), structured LLM generation, deterministic citation verification, evidence-based abstention, and automated evaluation to answer questions reliably from uploaded PDF documents.
+
+---
+
+## The Problem
+
+Basic RAG prototypes frequently fail in real-world document workflows because:
+1. **Keyword-only search** misses paraphrased questions (e.g., asking *"When can an employee start taking paid leave?"* when the PDF states *"eligible after twelve months of continuous service"*).
+2. **Vector-only search** often misses exact identifiers such as `HR-2026-014`, `Section 4.2.1`, `EMP-1045`, or exact monetary figures.
+3. **LLM hallucinations** produce plausible-sounding answers even when the documents contain no supporting evidence.
+4. **Unverified citations** display document names or page numbers fabricated by the model.
+5. **Synchronous PDF ingestion** blocks HTTP requests, causing timeouts and fragile retries.
+6. **Lack of quantitative evaluation** leaves retrieval quality, faithfulness, citation validity, and abstention rates unmeasured.
+
+---
+
+## The VeriDoc Solution
+
+1. **Asynchronous Ingestion Pipeline**: PDFs are validated, SHA-256 hashed, stored safely on disk, recorded in PostgreSQL, and processed asynchronously by an ARQ + Redis background worker using PyMuPDF (`fitz`) and `BAAI/bge-small-en-v1.5` embeddings.
+2. **Hybrid Retrieval + RRF**: Combines PostgreSQL `tsvector`/`GIN` full-text search with `pgvector` cosine similarity search using Reciprocal Rank Fusion, with an optional cross-encoder reranker (`cross-encoder/ms-marco-MiniLM-L-6-v2`) evaluated before default enablement.
+3. **Evidence-Grounded Structured Generation**: Prompts treat document text strictly as untrusted data and require structured JSON output referencing retrieved chunk IDs.
+4. **Deterministic Citation Verification & Abstention**: Every citation is verified against PostgreSQL chunk records and the retrieved evidence set before display. When evidence is insufficient, VeriDoc explicitly abstains instead of guessing.
+5. **Evaluation & Benchmarking Framework**: Measures Retrieval (`Recall@k`, `MRR@k`), Citation Integrity (validity rate, invalid citation count), Abstention accuracy, Faithfulness/Relevance, and Latency/Token usage on answerable and unanswerable test sets.
+
+---
+
+## Planned Architecture
+
+```text
+Streamlit UI (frontend/)
+       │  HTTP /api/v1
+       ▼
+FastAPI API (app/api/) ──► PostgreSQL + pgvector (metadata, chunks, FTS, vectors, logs)
+       │
+       │  Enqueue Job (Redis)
+       ▼
+ARQ Worker (app/workers/) ──► PyMuPDF ──► Structure-Aware Chunker ──► BGE Embeddings ──► PostgreSQL
+```
+
+Detailed architectural specifications:
+- [System Architecture](docs/ARCHITECTURE.md)
+- [Database Design](docs/DATABASE_DESIGN.md)
+- [API Specification](docs/API_SPECIFICATION.md)
+- [Engineering Decisions](docs/DECISIONS.md)
+- [Development Roadmap](docs/DEVELOPMENT_ROADMAP.md)
+- [Progress Log](docs/PROGRESS.md)
+
+---
+
+## Planned Technology Stack
+
+| Layer | Technology |
+|---|---|
+| Language | Python 3.12+ |
+| API Framework | FastAPI + Pydantic v2 |
+| ORM & Migrations | SQLAlchemy 2.x + Alembic |
+| Database & Vector Store | PostgreSQL 16 + `pgvector` + PostgreSQL FTS (`GIN`) |
+| Background Queue | Redis + ARQ |
+| PDF Parsing | PyMuPDF (`fitz`) |
+| Embeddings | `sentence-transformers` (`BAAI/bge-small-en-v1.5`, 384-dim) |
+| Optional Reranker | `cross-encoder/ms-marco-MiniLM-L-6-v2` (Milestone 6/9 evaluation) |
+| LLM Generation | Configurable provider interface (Gemini API primary; mockable for tests) |
+| Frontend | Streamlit |
+| Testing | `pytest` |
+| Containerization | Docker + Docker Compose |
+| Evaluation | Custom metrics + Ragas (verified against installed version) |
+
+---
+
+## Local Setup & Running (Planned)
+
+> Implementation begins in **Milestone 1**. Setup instructions, `.env.example`, `Dockerfile`, and `docker-compose.yml` will be added and verified starting in Milestone 1 and updated as each milestone completes.
+
+Intended local workflow once Milestone 1–10 are built:
+```bash
+cp .env.example .env
+docker compose up --build
+```
+
+---
+
+## Current Known Limitations (Design Baseline)
+
+- Single-workspace / public-demo authorization model in the initial release (no multi-tenant user accounts or per-user ACLs).
+- English-focused text search configuration (`english` + exact token handling considerations documented in [docs/DECISIONS.md](docs/DECISIONS.md)).
+- PDF-only ingestion in the initial release (text-based PDFs via PyMuPDF; OCR for scanned image-only PDFs is out of initial scope and flagged as unreadable/empty).
+- Deterministic citation verification validates provenance and quoted text, **not** logical entailment; semantic faithfulness requires separate evaluation (Milestone 9).

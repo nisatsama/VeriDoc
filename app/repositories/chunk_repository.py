@@ -1,0 +1,149 @@
+"""Data access repository for document chunks and pgvector similarity search."""
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from uuid import UUID
+
+from sqlalchemy import delete, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.constants import DocumentStatus
+from app.db.models.chunk import DocumentChunk
+from app.db.models.document import Document
+from app.ingestion.chunker import DocumentChunkData
+
+
+@dataclass(frozen=True, slots=True)
+class ChunkSearchResult:
+    """Chunk hit returned from pgvector cosine similarity search."""
+
+    chunk_id: UUID
+    document_id: UUID
+    filename: str
+    content: str
+    page_number: int
+    chunk_index: int
+    token_count: int | None
+    distance: float
+    similarity: float
+
+
+class ChunkRepository:
+    """Persists chunk embeddings and executes pgvector similarity queries."""
+
+    def __init__(self, session: AsyncSession, *, embedding_dimension: int = 384) -> None:
+        self._session = session
+        self._embedding_dimension = embedding_dimension
+
+    async def replace_document_chunks(
+        self,
+        document_id: UUID,
+        chunks: Sequence[DocumentChunkData],
+        embeddings: Sequence[Sequence[float]],
+    ) -> list[DocumentChunk]:
+        """Atomically replace all chunks for a document with new chunks and embeddings."""
+        if len(chunks) != len(embeddings):
+            raise ValueError(
+                f"Chunk count ({len(chunks)}) must match embedding count ({len(embeddings)})."
+            )
+
+        for idx, vector in enumerate(embeddings):
+            if len(vector) != self._embedding_dimension:
+                raise ValueError(
+                    f"Embedding at index {idx} has dimension {len(vector)}; "
+                    f"expected {self._embedding_dimension}."
+                )
+
+        await self._session.execute(
+            delete(DocumentChunk).where(DocumentChunk.document_id == document_id)
+        )
+
+        rows: list[DocumentChunk] = []
+        for chunk, vector in zip(chunks, embeddings, strict=True):
+            row = DocumentChunk(
+                document_id=document_id,
+                content=chunk.content,
+                page_number=chunk.page_number,
+                chunk_index=chunk.chunk_index,
+                token_count=chunk.token_count,
+                embedding=[float(x) for x in vector],
+            )
+            self._session.add(row)
+            rows.append(row)
+
+        await self._session.commit()
+        for row in rows:
+            await self._session.refresh(row)
+        return rows
+
+    async def get_chunks_by_document(self, document_id: UUID) -> list[DocumentChunk]:
+        """Return all persisted chunks for a document ordered by chunk_index."""
+        stmt = (
+            select(DocumentChunk)
+            .where(DocumentChunk.document_id == document_id)
+            .order_by(DocumentChunk.chunk_index.asc())
+        )
+        return list((await self._session.execute(stmt)).scalars().all())
+
+    async def count_chunks_by_document(self, document_id: UUID) -> int:
+        """Return total persisted chunks for a document."""
+        stmt = select(func.count(DocumentChunk.id)).where(DocumentChunk.document_id == document_id)
+        return int((await self._session.execute(stmt)).scalar_one())
+
+    async def search_similar(
+        self,
+        query_embedding: Sequence[float],
+        *,
+        top_k: int = 5,
+        document_ids: Sequence[UUID] | None = None,
+        only_completed_documents: bool = True,
+    ) -> list[ChunkSearchResult]:
+        """Return top-k chunks ordered by pgvector cosine distance ascending."""
+        if top_k <= 0:
+            raise ValueError("top_k must be positive")
+        if len(query_embedding) != self._embedding_dimension:
+            raise ValueError(
+                f"Query embedding dimension {len(query_embedding)} does not match "
+                f"expected {self._embedding_dimension}."
+            )
+
+        query_vec = [float(x) for x in query_embedding]
+        distance_expr = DocumentChunk.embedding.cosine_distance(query_vec).label("distance")
+
+        stmt = (
+            select(
+                DocumentChunk.id,
+                DocumentChunk.document_id,
+                Document.filename,
+                DocumentChunk.content,
+                DocumentChunk.page_number,
+                DocumentChunk.chunk_index,
+                DocumentChunk.token_count,
+                distance_expr,
+            )
+            .join(Document, Document.id == DocumentChunk.document_id)
+            .order_by(distance_expr.asc(), DocumentChunk.chunk_index.asc())
+            .limit(top_k)
+        )
+
+        if only_completed_documents:
+            stmt = stmt.where(Document.status == DocumentStatus.COMPLETED.value)
+
+        if document_ids:
+            stmt = stmt.where(DocumentChunk.document_id.in_(list(document_ids)))
+
+        rows = (await self._session.execute(stmt)).all()
+        return [
+            ChunkSearchResult(
+                chunk_id=row.id,
+                document_id=row.document_id,
+                filename=row.filename,
+                content=row.content,
+                page_number=row.page_number,
+                chunk_index=row.chunk_index,
+                token_count=row.token_count,
+                distance=float(row.distance),
+                similarity=1.0 - float(row.distance),
+            )
+            for row in rows
+        ]

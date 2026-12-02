@@ -1,0 +1,202 @@
+"""Embedding generation interface and Sentence Transformers implementation."""
+
+import math
+from collections.abc import Callable, Sequence
+from typing import Any, Protocol, runtime_checkable
+
+import numpy as np
+
+from app.core.config import Settings
+from app.core.exceptions import EmbeddingError
+
+
+@runtime_checkable
+class EmbeddingEncoderProtocol(Protocol):
+    """Minimal structural protocol matching SentenceTransformer.encode."""
+
+    def encode(
+        self,
+        sentences: list[str],
+        *,
+        batch_size: int = 32,
+        normalize_embeddings: bool = True,
+        convert_to_numpy: bool = True,
+        show_progress_bar: bool = False,
+    ) -> Any:
+        """Encode input sentences into dense vectors."""
+
+
+@runtime_checkable
+class EmbeddingProvider(Protocol):
+    """Abstract interface for text embedding providers."""
+
+    @property
+    def model_name(self) -> str:
+        """Return configured embedding model identifier."""
+
+    @property
+    def dimension(self) -> int:
+        """Return expected embedding vector dimensionality."""
+
+    def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
+        """Generate embedding vectors for a sequence of document passages."""
+
+    def embed_query(self, query: str) -> list[float]:
+        """Generate an embedding vector for a search query."""
+
+
+def l2_normalize(vector: Sequence[float]) -> list[float]:
+    """Return L2-normalized copy of vector, raising EmbeddingError on invalid values."""
+    values = [float(x) for x in vector]
+    if not values:
+        raise EmbeddingError("Cannot normalize an empty embedding vector.")
+    if any(not math.isfinite(x) for x in values):
+        raise EmbeddingError("Embedding vector contains non-finite values.")
+
+    norm = math.sqrt(sum(x * x for x in values))
+    if norm <= 0.0:
+        raise EmbeddingError("Embedding vector has zero norm and cannot be L2-normalized.")
+    return [x / norm for x in values]
+
+
+def _default_model_loader(model_name: str, device: str | None) -> EmbeddingEncoderProtocol:
+    """Lazy-load SentenceTransformer so unit tests and API startup avoid eager weight load."""
+    from sentence_transformers import SentenceTransformer
+
+    kwargs: dict[str, Any] = {}
+    if device:
+        kwargs["device"] = device
+    return SentenceTransformer(model_name, **kwargs)
+
+
+class SentenceTransformerEmbedder:
+    """Generate fixed-dimension L2-normalized embeddings via Sentence Transformers."""
+
+    def __init__(
+        self,
+        *,
+        model_name: str = "BAAI/bge-small-en-v1.5",
+        dimension: int = 384,
+        batch_size: int = 32,
+        normalize: bool = True,
+        query_instruction: str = "Represent this sentence for searching relevant passages: ",
+        device: str | None = None,
+        model: EmbeddingEncoderProtocol | None = None,
+        model_loader: Callable[[str, str | None], EmbeddingEncoderProtocol] | None = None,
+    ) -> None:
+        if dimension <= 0:
+            raise ValueError("dimension must be positive")
+        if batch_size <= 0:
+            raise ValueError("batch_size must be positive")
+
+        self._model_name = model_name
+        self._dimension = dimension
+        self._batch_size = batch_size
+        self._normalize = normalize
+        self._query_instruction = query_instruction
+        self._device = device
+        self._model: EmbeddingEncoderProtocol | None = model
+        self._model_loader = model_loader or _default_model_loader
+
+    @classmethod
+    def from_settings(cls, settings: Settings) -> "SentenceTransformerEmbedder":
+        """Build an embedder configured from application Settings."""
+        return cls(
+            model_name=settings.embedding_model_name,
+            dimension=settings.embedding_dimension,
+            batch_size=settings.embedding_batch_size,
+            normalize=settings.embedding_normalize,
+            query_instruction=settings.embedding_query_instruction,
+            device=settings.embedding_device,
+        )
+
+    @property
+    def model_name(self) -> str:
+        """Return configured Sentence Transformer model name."""
+        return self._model_name
+
+    @property
+    def dimension(self) -> int:
+        """Return configured vector dimension (384 for BAAI/bge-small-en-v1.5)."""
+        return self._dimension
+
+    def _get_model(self) -> EmbeddingEncoderProtocol:
+        """Load and cache the underlying encoder on first use."""
+        if self._model is None:
+            try:
+                self._model = self._model_loader(self._model_name, self._device)
+            except Exception as exc:
+                raise EmbeddingError(
+                    f"Failed to load embedding model '{self._model_name}'.",
+                    details={"error_type": type(exc).__name__},
+                ) from exc
+        return self._model
+
+    def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
+        """Embed document passages into validated vectors of length self.dimension."""
+        if not texts:
+            return []
+
+        prepared: list[str] = []
+        for idx, text in enumerate(texts):
+            stripped = text.strip()
+            if not stripped:
+                raise ValueError(f"Document text at index {idx} must not be empty.")
+            prepared.append(stripped)
+
+        return self._encode_batch(prepared)
+
+    def embed_query(self, query: str) -> list[float]:
+        """Embed a query string (with optional BGE retrieval instruction prefix)."""
+        stripped = query.strip()
+        if not stripped:
+            raise ValueError("Query text must not be empty.")
+
+        prompted = f"{self._query_instruction}{stripped}" if self._query_instruction else stripped
+        vectors = self._encode_batch([prompted])
+        return vectors[0]
+
+    def _encode_batch(self, inputs: list[str]) -> list[list[float]]:
+        """Invoke encoder and enforce shape, finiteness, and optional L2 normalization."""
+        model = self._get_model()
+        try:
+            raw = model.encode(
+                inputs,
+                batch_size=self._batch_size,
+                normalize_embeddings=self._normalize,
+                convert_to_numpy=True,
+                show_progress_bar=False,
+            )
+        except EmbeddingError:
+            raise
+        except Exception as exc:
+            raise EmbeddingError(
+                "Embedding inference failed.",
+                details={"error_type": type(exc).__name__},
+            ) from exc
+
+        array = np.asarray(raw, dtype=np.float64)
+        if array.ndim == 1 and len(inputs) == 1:
+            array = array.reshape(1, -1)
+
+        if array.ndim != 2 or array.shape[0] != len(inputs):
+            raise EmbeddingError(
+                f"Expected embedding batch shape ({len(inputs)}, {self._dimension}), "
+                f"got {tuple(array.shape)}."
+            )
+
+        if array.shape[1] != self._dimension:
+            raise EmbeddingError(
+                f"Expected embedding dimension {self._dimension}, got {array.shape[1]}."
+            )
+
+        results: list[list[float]] = []
+        for row in array.tolist():
+            if self._normalize:
+                results.append(l2_normalize(row))
+            else:
+                if any(not math.isfinite(float(x)) for x in row):
+                    raise EmbeddingError("Embedding vector contains non-finite values.")
+                results.append([float(x) for x in row])
+
+        return results

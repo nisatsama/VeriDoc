@@ -1,17 +1,36 @@
 # Progress Log — VeriDoc
 
 ## Current Status
-- **Active Phase**: Milestone 3 Complete (Awaiting Approval for Milestone 4)
+- **Active Phase**: Milestone 4 Complete (Awaiting Approval for Milestone 5)
 - **Branch**: `main`
-- **Implemented Code**: Foundation package (`app/`), Alembic migrations (`migrations/`), SQLAlchemy ORM models, Document Management API (`/api/v1/documents`), PyMuPDF PDF parser (`app/ingestion/pdf_parser.py`), structure-aware chunker (`app/ingestion/chunker.py`), and unit + integration tests (`tests/`).
+- **Implemented Code**: Foundation package (`app/`), Alembic migrations (`0001`, `0002` HNSW), SQLAlchemy ORM models, Document Management API (`/api/v1/documents`), PyMuPDF parser, structure-aware chunker, `BAAI/bge-small-en-v1.5` embedder (`app/ingestion/embeddings.py`), `ChunkRepository` (`app/repositories/chunk_repository.py`), and unit + integration tests (`tests/`).
 
 ---
 
 ## Milestone History
 
-### Milestone 3 — PDF Parsing and Chunking
-- **Status**: Completed (Awaiting Approval for Milestone 4)
+### Milestone 4 — Embeddings and Vector Storage
+- **Status**: Completed (Awaiting Approval for Milestone 5)
 - **Date**: 2026-12-02
+- **Summary**:
+  - Added `sentence-transformers==5.1.2` and `torch==2.15.0` (CPU wheel in `.venv` and `Dockerfile`) to `pyproject.toml`.
+  - Implemented `EmbeddingProvider`, `l2_normalize`, and lazy-loaded `SentenceTransformerEmbedder` (`app/ingestion/embeddings.py`) generating 384-dim L2-normalized vectors for `BAAI/bge-small-en-v1.5` with configurable BGE query instruction prefix and shape/norm validation.
+  - Implemented `ChunkRepository` and `ChunkSearchResult` (`app/repositories/chunk_repository.py`) with atomic idempotent `replace_document_chunks` and `pgvector` cosine similarity querying (`search_similar` filtering `COMPLETED` documents and optional `document_ids`).
+  - Added Alembic migration `0002_chunk_embedding_hnsw` creating `ix_document_chunks_embedding_hnsw` (`HNSW` with `vector_cosine_ops`, `m=16`, `ef_construction=64`) and updated `DocumentChunk` model metadata.
+  - Added offline unit tests (`tests/unit/test_embeddings.py`) and live PostgreSQL/pgvector integration tests (`tests/integration/test_vector_storage.py`, updated `tests/integration/test_migrations.py`).
+- **Tests & Checks Run**:
+  - `alembic upgrade head` against Docker PostgreSQL (`localhost:5434/veridoc`): applied `0002_chunk_embedding_hnsw (head)`.
+  - Live `BAAI/bge-small-en-v1.5` smoke check: `dim=384`, `norm_q=1.0`, `norm_d0=1.0`, paid-leave paraphrase similarity `0.7192` > unrelated passage `0.4745`.
+  - `pytest`: 51 passed, 0 failed, 0 skipped (39 unit tests + 12 PostgreSQL/pgvector integration tests).
+  - `ruff check app tests migrations` and `ruff format --check app tests migrations`: passed.
+- **Known Limitations / Notes**:
+  - Live `docker compose up --build` for the updated `Dockerfile` (`torch==2.15.0` CPU + `sentence-transformers==5.1.2`) was not rebuilt in Milestone 4; `docker compose config -q` validated the Compose file.
+  - Redis/ARQ background ingestion connecting upload -> parse -> chunk -> embed -> persist is scheduled for Milestone 5.
+
+### Milestone 3 — PDF Parsing and Chunking
+- **Status**: Completed (Pushed to `origin/main`)
+- **Date**: 2026-12-02
+- **Commit**: `542ae88e5bb16ac5cd6782ec9769fb364119c26c` (`542ae88`)
 - **Summary**:
   - Added `pymupdf==1.25.5` to `pyproject.toml` and installed into `.venv`.
   - Added configurable `CHUNK_SIZE_CHARS=1000` and `CHUNK_OVERLAP_CHARS=150` settings in `app/core/config.py` and `.env.example` (validating `chunk_overlap_chars < chunk_size_chars`), and documented defaults/limitations in `docs/DECISIONS.md` (`ADR-012`).
@@ -85,7 +104,6 @@
 ---
 
 ## Remaining Milestones
-- Milestone 4: Embeddings and Vector Storage
 - Milestone 5: Asynchronous Ingestion
 - Milestone 6: Hybrid Retrieval
 - Milestone 7: LLM Generation

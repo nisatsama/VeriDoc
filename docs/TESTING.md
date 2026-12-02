@@ -23,14 +23,16 @@ tests/
 │   ├── test_chunker.py
 │   ├── test_config.py
 │   ├── test_document_validation.py
+│   ├── test_embeddings.py
 │   ├── test_error_handling.py
 │   ├── test_health.py
 │   ├── test_logging.py
 │   └── test_pdf_parser.py
-└── integration/         # PostgreSQL + pgvector, Alembic migrations, and Document API tests
+└── integration/         # PostgreSQL + pgvector, Alembic migrations, and repository/API tests
     ├── conftest.py
     ├── test_documents_api.py
-    └── test_migrations.py
+    ├── test_migrations.py
+    └── test_vector_storage.py
 ```
 
 ---

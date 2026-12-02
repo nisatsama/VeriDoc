@@ -160,6 +160,24 @@ class CorruptedPDFError(PDFParsingError):
         super().__init__(message, code=ErrorCode.PDF_CORRUPTED)
 
 
+class EmbeddingError(VeriDocError):
+    """Raised when embedding generation fails or produces invalid vectors."""
+
+    def __init__(
+        self,
+        message: str = "Failed to generate valid text embeddings.",
+        *,
+        code: str = ErrorCode.EMBEDDING_ERROR,
+        details: Any = None,
+    ) -> None:
+        super().__init__(
+            message,
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            code=code,
+            details=details,
+        )
+
+
 def _error_json_response(
     *,
     status_code: int,

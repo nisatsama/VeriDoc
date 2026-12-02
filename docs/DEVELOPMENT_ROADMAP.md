@@ -7,8 +7,8 @@ VeriDoc is built strictly one verified milestone at a time. Each milestone requi
 | **0** | Repository Inspection & Architecture | Inspect repo, finalize architecture/DB/API/decisions, write initial docs | **Completed (`9fe73cb`)** |
 | **1** | Project Foundation | `pyproject.toml`, FastAPI app, config, logging, error handling, Docker Compose, `/health`, pytest | **Completed (`9bdde24`)** |
 | **2** | Database & Document Management | SQLAlchemy models, Alembic migrations, pgvector extension, PDF upload/list/get/delete API | **Completed (`8056c27`)** |
-| **3** | PDF Parsing & Chunking | PyMuPDF extractor, empty/corrupt handling, normalization, structure-aware chunker, unit tests | **Completed (Pending Approval)** |
-| **4** | Embeddings & Vector Storage | `BAAI/bge-small-en-v1.5` embedder, 384-dim `pgvector` persistence & similarity search | Pending |
+| **3** | PDF Parsing & Chunking | PyMuPDF extractor, empty/corrupt handling, normalization, structure-aware chunker, unit tests | **Completed (`542ae88`)** |
+| **4** | Embeddings & Vector Storage | `BAAI/bge-small-en-v1.5` embedder, 384-dim `pgvector` persistence & similarity search | **Completed (Pending Approval)** |
 | **5** | Asynchronous Ingestion | Redis + ARQ worker, background ingestion task, job tracking, safe retries & idempotency | Pending |
 | **6** | Hybrid Retrieval | PostgreSQL FTS (`GIN`), pgvector search, RRF fusion, optional cross-encoder reranker | Pending |
 | **7** | LLM Generation | `LLMProvider` interface, Gemini integration, untrusted-data prompt design, structured output | Pending |

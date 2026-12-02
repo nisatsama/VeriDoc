@@ -42,7 +42,14 @@ class Settings(BaseSettings):
 
     storage_dir: Path = Field(default=Path("storage"))
     max_upload_size_mb: Annotated[int, Field(ge=1, le=200)] = 20
+    embedding_model_name: str = Field(default="BAAI/bge-small-en-v1.5", min_length=1)
     embedding_dimension: Annotated[int, Field(ge=1)] = 384
+    embedding_batch_size: Annotated[int, Field(ge=1, le=256)] = 32
+    embedding_normalize: bool = Field(default=True)
+    embedding_query_instruction: str = Field(
+        default="Represent this sentence for searching relevant passages: "
+    )
+    embedding_device: str | None = Field(default=None)
 
     chunk_size_chars: Annotated[int, Field(ge=100, le=10000)] = 1000
     chunk_overlap_chars: Annotated[int, Field(ge=0, le=2000)] = 150

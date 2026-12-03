@@ -4,11 +4,23 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from app.core.constants import CitationVerificationStatus, DocumentStatus
+from app.core.config import Settings
+from app.core.constants import (
+    CitationVerificationStatus,
+    DocumentStatus,
+    Environment,
+    LLMProviderName,
+    LogFormat,
+)
 from app.llm.output_parser import EvidenceReference
+from app.llm.providers.mock import MockLLMProvider
 from app.repositories.chunk_repository import PersistedChunkRecord
 from app.retrieval.models import RetrievedChunk
+from app.schemas.chat import ChatQueryRequest
 from app.services.citation_service import CitationService, normalize_quote_whitespace
+from app.services.generation_service import GenerationService
+from app.services.retrieval_service import RetrievalResult
+from sqlalchemy.exc import SQLAlchemyError
 
 
 class _FakeChunkLookup:
@@ -339,3 +351,72 @@ async def test_authoritative_db_catches_tampered_retrieved_chunk_metadata() -> N
     assert report.invalid_count == 1
     assert report.rejected_citations[0].status == CitationVerificationStatus.METADATA_MISMATCH
     assert retrieved.filename == "hr_policy.pdf"
+
+
+class _FailingChunkLookup:
+    async def get_chunks_with_documents_by_ids(
+        self,
+        chunk_ids: list[uuid.UUID] | tuple[uuid.UUID, ...],  # noqa: ARG002
+    ) -> dict[uuid.UUID, PersistedChunkRecord]:
+        raise SQLAlchemyError("Simulated PostgreSQL connection drop")
+
+
+class _StubRetrievalForDbErr:
+    def __init__(self, chunk: RetrievedChunk) -> None:
+        self._chunk = chunk
+
+    async def retrieve(self, query: str, **_: object) -> RetrievalResult:
+        return RetrievalResult(
+            query=query,
+            chunks=[self._chunk],
+            lexical_hit_count=1,
+            vector_hit_count=1,
+        )
+
+
+class _RecordingQueryRepo:
+    def __init__(self) -> None:
+        self.records: list[object] = []
+
+    async def create(self, query_log: object) -> object:
+        self.records.append(query_log)
+        return query_log
+
+    async def rollback(self) -> None:
+        return None
+
+
+@pytest.mark.unit
+async def test_database_error_propagates_and_never_accepts_citations() -> None:
+    """Database lookup failures abort verification cleanly rather than accepting citations."""
+    doc_a, _doc_b, chunk_a, _unret, retrieved, _svc = _make_fixture_env()
+    failing_service = CitationService(
+        chunk_repository=_FailingChunkLookup(),  # type: ignore[arg-type]
+    )
+    ref = EvidenceReference(
+        document_id=doc_a,
+        chunk_id=chunk_a,
+        filename="hr_policy.pdf",
+        page_number=3,
+        quoted_text="paid annual leave",
+    )
+
+    with pytest.raises(SQLAlchemyError, match="Simulated PostgreSQL connection drop"):
+        await failing_service.verify_citations([ref], retrieved_chunks=[retrieved])
+
+    repo = _RecordingQueryRepo()
+    gen_service = GenerationService(
+        retrieval_service=_StubRetrievalForDbErr(retrieved),
+        llm_provider=MockLLMProvider(),
+        query_repository=repo,  # type: ignore[arg-type]
+        settings=Settings(
+            _env_file=None,  # type: ignore[call-arg]
+            app_env=Environment.TEST,
+            log_format=LogFormat.JSON,
+            llm_provider=LLMProviderName.MOCK,
+        ),
+        citation_service=failing_service,
+    )
+    with pytest.raises(SQLAlchemyError, match="Simulated PostgreSQL connection drop"):
+        await gen_service.answer_question(ChatQueryRequest(question="When is paid annual leave?"))
+    assert repo.records == []

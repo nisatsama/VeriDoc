@@ -30,6 +30,7 @@ def _chunk(
     filename: str = "policy.pdf",
     page_number: int = 2,
     lexical_rank: int | None = 1,
+    lexical_score: float | None = None,
     vector_score: float | None = 0.85,
 ) -> RetrievedChunk:
     return RetrievedChunk(
@@ -42,6 +43,7 @@ def _chunk(
         token_count=len(content.split()),
         rrf_score=0.032,
         lexical_rank=lexical_rank,
+        lexical_score=lexical_score,
         vector_score=vector_score,
     )
 
@@ -203,6 +205,153 @@ def test_abstains_on_weak_unrelated_evidence_and_allows_strong_paraphrase() -> N
     )
     assert good_decision.abstained is False
     assert good_decision.status == AnswerStatus.ANSWERED
+
+
+@pytest.mark.unit
+def test_lexical_rank_and_score_alone_cannot_establish_relevance() -> None:
+    """Positive FTS rank/score from superficial keywords must still fail weak-evidence check."""
+    evaluator = EvidenceSufficiencyEvaluator()
+
+    superficial_chunk = _chunk(
+        content="Company employees become eligible for annual paid leave after 12 months.",
+        lexical_rank=1,
+        lexical_score=3.2,
+        vector_score=0.48,
+    )
+    llm_out = StructuredLLMOutput(
+        status=AnswerStatus.ANSWERED,
+        answer="Company employees are eligible for leave.",
+        evidence_references=[
+            EvidenceReference(
+                document_id=superficial_chunk.document_id,
+                chunk_id=superficial_chunk.chunk_id,
+                filename=superficial_chunk.filename,
+                page_number=superficial_chunk.page_number,
+                quoted_text="Company employees become eligible",
+            )
+        ],
+        sufficiency_explanation="Found company employees text.",
+    )
+    decision = evaluator.evaluate(
+        question="Which external auditors reviewed company employees bonus taxes in 2024?",
+        retrieved_chunks=[superficial_chunk],
+        llm_output=llm_out,
+        verification_report=_verified_report(
+            superficial_chunk, "Company employees become eligible"
+        ),
+    )
+    assert decision.abstained is True
+    assert decision.status == AnswerStatus.INSUFFICIENT_EVIDENCE
+    assert AbstentionRule.WEAK_OR_UNRELATED_EVIDENCE in decision.triggered_rules
+
+    # Even with vector_score=None, positive lexical_rank/score with 0 topic overlap must abstain.
+    zero_overlap_chunk = _chunk(
+        content="The quarterly fiscal calendar closes on December 31.",
+        lexical_rank=1,
+        lexical_score=1.5,
+        vector_score=None,
+    )
+    zero_decision = evaluator.evaluate(
+        question="What is the maximum baggage allowance for international flights?",
+        retrieved_chunks=[zero_overlap_chunk],
+        llm_output=StructuredLLMOutput(
+            status=AnswerStatus.ANSWERED,
+            answer="The quarterly fiscal calendar closes on December 31.",
+            evidence_references=[
+                EvidenceReference(
+                    document_id=zero_overlap_chunk.document_id,
+                    chunk_id=zero_overlap_chunk.chunk_id,
+                    filename=zero_overlap_chunk.filename,
+                    page_number=zero_overlap_chunk.page_number,
+                    quoted_text="quarterly fiscal calendar",
+                )
+            ],
+            sufficiency_explanation="Found calendar date.",
+        ),
+        verification_report=_verified_report(zero_overlap_chunk, "quarterly fiscal calendar"),
+    )
+    assert zero_decision.abstained is True
+    assert AbstentionRule.WEAK_OR_UNRELATED_EVIDENCE in zero_decision.triggered_rules
+
+
+@pytest.mark.unit
+def test_page_number_coincidence_does_not_bypass_beyond_evidence_check() -> None:
+    """Hallucinated claim numbers matching chunk.page_number must fail ANSWER_BEYOND_EVIDENCE."""
+    evaluator = EvidenceSufficiencyEvaluator()
+    chunk_p5 = _chunk(
+        content="Employees accrue 20 days of paid annual leave per calendar year.",
+        page_number=5,
+    )
+
+    hallucinated_num_decision = evaluator.evaluate(
+        question="How many days of paid annual leave do employees accrue?",
+        retrieved_chunks=[chunk_p5],
+        llm_output=StructuredLLMOutput(
+            status=AnswerStatus.ANSWERED,
+            answer="Employees accrue 5 days of paid annual leave per calendar year.",
+            evidence_references=[
+                EvidenceReference(
+                    document_id=chunk_p5.document_id,
+                    chunk_id=chunk_p5.chunk_id,
+                    filename=chunk_p5.filename,
+                    page_number=5,
+                    quoted_text="paid annual leave per calendar year",
+                )
+            ],
+            sufficiency_explanation="Supported by policy.",
+        ),
+        verification_report=_verified_report(chunk_p5, "paid annual leave per calendar year"),
+    )
+    assert hallucinated_num_decision.abstained is True
+    assert AbstentionRule.ANSWER_BEYOND_EVIDENCE in hallucinated_num_decision.triggered_rules
+
+    explicit_locator_decision = evaluator.evaluate(
+        question="How many days of paid annual leave do employees accrue?",
+        retrieved_chunks=[chunk_p5],
+        llm_output=StructuredLLMOutput(
+            status=AnswerStatus.ANSWERED,
+            answer="On page 5, employees accrue 20 days of paid annual leave per calendar year.",
+            evidence_references=[
+                EvidenceReference(
+                    document_id=chunk_p5.document_id,
+                    chunk_id=chunk_p5.chunk_id,
+                    filename=chunk_p5.filename,
+                    page_number=5,
+                    quoted_text="Employees accrue 20 days of paid annual leave",
+                )
+            ],
+            sufficiency_explanation="Supported on page 5.",
+        ),
+        verification_report=_verified_report(
+            chunk_p5, "Employees accrue 20 days of paid annual leave"
+        ),
+    )
+    assert explicit_locator_decision.abstained is False
+    assert explicit_locator_decision.status == AnswerStatus.ANSWERED
+
+    wrong_locator_decision = evaluator.evaluate(
+        question="How many days of paid annual leave do employees accrue?",
+        retrieved_chunks=[chunk_p5],
+        llm_output=StructuredLLMOutput(
+            status=AnswerStatus.ANSWERED,
+            answer="On page 99, employees accrue 20 days of paid annual leave per calendar year.",
+            evidence_references=[
+                EvidenceReference(
+                    document_id=chunk_p5.document_id,
+                    chunk_id=chunk_p5.chunk_id,
+                    filename=chunk_p5.filename,
+                    page_number=5,
+                    quoted_text="Employees accrue 20 days of paid annual leave",
+                )
+            ],
+            sufficiency_explanation="Supported by policy.",
+        ),
+        verification_report=_verified_report(
+            chunk_p5, "Employees accrue 20 days of paid annual leave"
+        ),
+    )
+    assert wrong_locator_decision.abstained is True
+    assert AbstentionRule.ANSWER_BEYOND_EVIDENCE in wrong_locator_decision.triggered_rules
 
 
 @pytest.mark.unit

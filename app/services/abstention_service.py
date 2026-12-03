@@ -31,17 +31,25 @@ _STOPWORDS: frozenset[str] = frozenset(
         "both",
         "but",
         "can",
+        "company",
         "could",
+        "details",
         "did",
+        "document",
+        "documents",
         "does",
+        "file",
+        "files",
         "for",
         "from",
         "had",
         "has",
         "have",
         "how",
+        "information",
         "into",
         "may",
+        "mentioned",
         "might",
         "more",
         "must",
@@ -51,7 +59,11 @@ _STOPWORDS: frozenset[str] = frozenset(
         "out",
         "over",
         "per",
+        "policy",
+        "please",
+        "section",
         "should",
+        "stated",
         "such",
         "than",
         "that",
@@ -155,6 +167,7 @@ _NUMERIC_UNIT_RE = re.compile(
 )
 
 _STANDALONE_NUMBER_RE = re.compile(r"\b\d+(?:,\d{3})*(?:\.\d+)?\b")
+_PAGE_LOCATOR_RE = re.compile(r"\b(?:pages?|pp?\.)\s*(\d+)\b", re.IGNORECASE)
 _WORD_TOKEN_RE = re.compile(r"[a-z0-9]{3,}")
 
 
@@ -223,7 +236,7 @@ def _extract_groundable_numbers(text: str) -> set[str]:
 class EvidenceSufficiencyEvaluator:
     """Evaluates retrieval strength, contradiction, and grounding beyond raw citation checks."""
 
-    def __init__(self, *, min_vector_similarity: float = 0.40) -> None:
+    def __init__(self, *, min_vector_similarity: float = 0.58) -> None:
         self._min_vector_similarity = min_vector_similarity
 
     def evaluate(
@@ -280,7 +293,10 @@ class EvidenceSufficiencyEvaluator:
         triggered: list[AbstentionRule] = []
         reasons: list[str] = []
 
-        if not self._has_relevant_evidence(question=question, retrieved_chunks=retrieved_chunks):
+        if not self._has_relevant_evidence(
+            question=question,
+            retrieved_chunks=verified_chunks or retrieved_chunks,
+        ):
             triggered.append(AbstentionRule.WEAK_OR_UNRELATED_EVIDENCE)
             reasons.append(
                 "Retrieved passages lack sufficient lexical, identifier, or semantic "
@@ -326,28 +342,40 @@ class EvidenceSufficiencyEvaluator:
         question: str,
         retrieved_chunks: Sequence[RetrievedChunk],
     ) -> bool:
-        """Multi-signal relevance check: never relies solely on cosine threshold."""
+        """Multi-signal relevance check requiring content or semantic alignment.
+
+        Positive `lexical_rank` or `lexical_score` alone must never establish
+        relevance because `OR`-expanded FTS matches can fire on a single weak
+        or generic token in an unrelated document.
+        """
         q_tokens = _meaningful_tokens(question)
         q_identifiers = {ident.lower() for ident in extract_exact_identifiers(question)}
 
         for chunk in retrieved_chunks:
-            if chunk.matched_identifiers:
-                return True
-            if chunk.lexical_rank is not None or (
-                chunk.lexical_score is not None and chunk.lexical_score > 0.0
-            ):
-                return True
-            if chunk.vector_score is not None and chunk.vector_score >= self._min_vector_similarity:
-                return True
-
             content_lower = chunk.content.lower()
+
+            # Exact technical identifier present in chunk text (or explicitly matched).
             if q_identifiers and any(ident in content_lower for ident in q_identifiers):
                 return True
 
+            # Strong semantic similarity in vector space.
+            if chunk.vector_score is not None and chunk.vector_score >= self._min_vector_similarity:
+                return True
+
+            # Direct multi-term content overlap (never short-circuited by lexical_rank/score).
+            # When semantic similarity is explicitly known to be weak (< min_vector_similarity),
+            # reject superficial partial overlap unless a high proportion of query terms match
+            # and semantic score is not near-zero.
             if q_tokens:
                 chunk_tokens = _meaningful_tokens(chunk.content)
-                if q_tokens & chunk_tokens:
-                    return True
+                overlap_count = len(q_tokens & chunk_tokens)
+                overlap_ratio = overlap_count / len(q_tokens)
+                min_required = 1 if len(q_tokens) == 1 else 2
+                if overlap_count >= min_required and overlap_ratio >= 0.5:
+                    if chunk.vector_score is None or chunk.vector_score >= 0.45:
+                        return True
+                    if overlap_ratio >= 0.75:
+                        return True
 
         return False
 
@@ -421,10 +449,15 @@ class EvidenceSufficiencyEvaluator:
             if ident_lower not in evidence_lower and ident_lower not in question_lower:
                 return True
 
+        cited_pages = {str(chunk.page_number) for chunk in verified_chunks}
+        answer_without_page_locators = _PAGE_LOCATOR_RE.sub(
+            lambda m: "" if m.group(1) in cited_pages else m.group(0),
+            llm_output.answer,
+        )
+
         evidence_numbers = _extract_groundable_numbers(combined_evidence)
         question_numbers = _extract_groundable_numbers(question)
-        answer_numbers = _extract_groundable_numbers(llm_output.answer)
-        cited_pages = {str(chunk.page_number) for chunk in verified_chunks}
+        answer_numbers = _extract_groundable_numbers(answer_without_page_locators)
 
-        allowed_numbers = evidence_numbers | question_numbers | cited_pages
+        allowed_numbers = evidence_numbers | question_numbers
         return bool(answer_numbers - allowed_numbers)

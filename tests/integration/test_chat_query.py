@@ -427,3 +427,109 @@ async def test_chat_query_citation_verification_partial_stripping_and_abstention
     assert conflict_body["abstained"] is True
     assert "contradictory" in conflict_body["abstention_reason"].lower()
     assert conflict_body["citations"] == []
+
+
+@pytest.mark.integration
+async def test_chat_query_superficial_lexical_match_and_beyond_evidence_abstention(
+    db_engine: AsyncEngine,
+    integration_app: FastAPI,
+    integration_client: TestClient,
+) -> None:
+    """Superficial FTS matches and ungrounded claims must trigger abstention."""
+    factory = async_sessionmaker(bind=db_engine, class_=AsyncSession, expire_on_commit=False)
+    async with factory() as session:
+        doc_hr, chunk_hr = await _seed_document_with_chunk(
+            session,
+            filename="hr_leave_p5.pdf",
+            status=DocumentStatus.COMPLETED,
+            content=(
+                "Company employees become eligible for 20 days of paid annual leave "
+                "after 12 months."
+            ),
+            page_number=5,
+            vec_index=0,
+        )
+
+    assert chunk_hr is not None
+    integration_app.dependency_overrides[get_embedder] = lambda: _ChatTestEmbedder()
+
+    # 1. Superficial lexical match ("company employees") on completely unrelated question
+    # -> PostgreSQL FTS hits chunk_hr (lexical_hit_count >= 1), vector similarity is 0.0,
+    # and even if MockLLMProvider returns ANSWERED + valid citation, evaluator must abstain.
+    superficial_llm_json = json.dumps(
+        {
+            "status": "ANSWERED",
+            "answer": "Company employees become eligible for 20 days of paid annual leave.",
+            "evidence_references": [
+                {
+                    "document_id": str(doc_hr),
+                    "chunk_id": str(chunk_hr),
+                    "filename": "hr_leave_p5.pdf",
+                    "page_number": 5,
+                    "quoted_text": "Company employees become eligible",
+                }
+            ],
+            "sufficiency_explanation": "Matched employees keyword.",
+        }
+    )
+    integration_app.dependency_overrides[get_llm_provider] = lambda: MockLLMProvider(
+        responses=[superficial_llm_json]
+    )
+    weak_resp = integration_client.post(
+        "/api/v1/chat/query",
+        json={
+            "question": "Which external auditors reviewed company employees bonus taxes in 2024?",
+            "document_ids": [str(doc_hr)],
+        },
+    )
+    assert weak_resp.status_code == 200
+    weak_body = weak_resp.json()
+    assert weak_body["metadata"]["lexical_hit_count"] >= 1
+    assert weak_body["status"] == AnswerStatus.INSUFFICIENT_EVIDENCE.value
+    assert weak_body["abstained"] is True
+    assert weak_body["citations"] == []
+    assert "alignment" in weak_body["abstention_reason"].lower()
+
+    # 2. Model answers beyond retrieved evidence with hallucinated number matching page_number=5
+    beyond_json = json.dumps(
+        {
+            "status": "ANSWERED",
+            "answer": "Employees receive 5 days of paid annual leave under Policy HR-9999.",
+            "evidence_references": [
+                {
+                    "document_id": str(doc_hr),
+                    "chunk_id": str(chunk_hr),
+                    "filename": "hr_leave_p5.pdf",
+                    "page_number": 5,
+                    "quoted_text": "paid annual leave",
+                }
+            ],
+            "sufficiency_explanation": "Supported by hr_leave_p5.pdf.",
+        }
+    )
+    integration_app.dependency_overrides[get_llm_provider] = lambda: MockLLMProvider(
+        responses=[beyond_json]
+    )
+    beyond_resp = integration_client.post(
+        "/api/v1/chat/query",
+        json={
+            "question": "How many days of paid annual leave do employees receive?",
+            "document_ids": [str(doc_hr)],
+        },
+    )
+    assert beyond_resp.status_code == 200
+    beyond_body = beyond_resp.json()
+    assert beyond_body["status"] == AnswerStatus.INSUFFICIENT_EVIDENCE.value
+    assert beyond_body["abstained"] is True
+    assert beyond_body["citations"] == []
+    assert "ungrounded" in beyond_body["abstention_reason"].lower()
+
+    async with factory() as session:
+        weak_log = (
+            await session.execute(
+                select(QueryLog).where(QueryLog.id == uuid.UUID(weak_body["query_id"]))
+            )
+        ).scalar_one()
+        assert weak_log.status == QueryLogStatus.INSUFFICIENT_EVIDENCE.value
+        assert weak_log.abstained is True
+        assert weak_log.citations == []

@@ -17,6 +17,8 @@ class EvidenceReference(BaseModel):
 
     document_id: UUID
     chunk_id: UUID
+    filename: str | None = Field(default=None, max_length=255)
+    page_number: int | None = Field(default=None, ge=1)
     quoted_text: str | None = Field(default=None, max_length=2000)
 
 

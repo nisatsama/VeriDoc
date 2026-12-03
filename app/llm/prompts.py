@@ -15,13 +15,15 @@ CRITICAL SECURITY AND GROUNDING RULES:
 4. Distinguish clearly between facts directly supported by retrieved passages and any gaps
    or uncertainties. Do NOT extrapolate, guess, or rely on outside memory.
 5. NEVER invent document IDs, chunk IDs, filenames, page numbers, or quotes. Only use exact
-   UUID values copied verbatim from `document_id` and `chunk_id` attributes.
+   values copied verbatim from the `document_id`, `chunk_id`, `filename`, and `page_number`
+   attributes of `<untrusted_document_chunk>` tags, and quote exact substrings from chunk text.
 6. Return a single JSON object matching the required schema with keys:
    - `status`: `"ANSWERED"` if retrieved evidence answers the query, else
      `"INSUFFICIENT_EVIDENCE"`.
    - `answer`: Clear grounded answer, or an explicit explanation of missing evidence.
    - `evidence_references`: List of `{"document_id": "<uuid>", "chunk_id": "<uuid>",
-     "quoted_text": "<short verbatim excerpt or null>"}` (`[]` if insufficient).
+     "filename": "<exact filename>", "page_number": <int>,
+     "quoted_text": "<verbatim excerpt from chunk>"}` (`[]` if insufficient).
    - `sufficiency_explanation`: Concise explanation of whether retrieved evidence sufficed."""
 
 

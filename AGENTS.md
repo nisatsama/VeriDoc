@@ -6,8 +6,8 @@ This file governs all human and coding-agent sessions working in the **VeriDoc**
 
 ## 1. Current Project State
 
-- **Current Milestone**: Milestone 7 — LLM Generation (Completed; awaiting human approval to start Milestone 8)
-- **Next Authorized Milestone**: None until the project owner explicitly approves **Milestone 8 — Citation Verification & Abstention**.
+- **Current Milestone**: Milestone 8 — Citation Verification & Abstention (Completed; awaiting human approval to start Milestone 9)
+- **Next Authorized Milestone**: None until the project owner explicitly approves **Milestone 9 — Evaluation Framework**.
 - **CRITICAL RULE**: **Do NOT proceed to the next milestone without explicit human approval.** Never implement multiple milestones in one run, and never invent or claim completed features, test results, or benchmark scores.
 
 ---

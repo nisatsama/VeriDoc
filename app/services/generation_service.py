@@ -1,9 +1,9 @@
-"""Grounded answer generation service coordinating retrieval, LLM calls, and query logs."""
+"""Grounded answer generation service with citation verification and abstention."""
 
 import logging
 import time
 import uuid
-from typing import Protocol
+from typing import Any, Protocol
 
 from app.core.config import Settings
 from app.core.constants import AnswerStatus, QueryLogStatus
@@ -20,6 +20,16 @@ from app.schemas.chat import (
     EvidenceChunkResponse,
     EvidenceReferenceResponse,
     GenerationMetadataResponse,
+    VerifiedCitationResponse,
+)
+from app.services.abstention_service import (
+    ABSTENTION_FALLBACK_ANSWER,
+    EvidenceSufficiencyEvaluator,
+)
+from app.services.citation_service import (
+    CitationService,
+    CitationVerificationReport,
+    VerifiedCitation,
 )
 from app.services.retrieval_service import RetrievalResult
 
@@ -42,7 +52,7 @@ class RetrievalServiceProtocol(Protocol):
 
 
 class GenerationService:
-    """Orchestrates hybrid retrieval, grounded prompting, LLM validation, and logging."""
+    """Orchestrates retrieval, LLM generation, citation verification, abstention, and logging."""
 
     def __init__(
         self,
@@ -51,11 +61,15 @@ class GenerationService:
         llm_provider: LLMProvider,
         query_repository: QueryRepository,
         settings: Settings,
+        citation_service: CitationService | None = None,
+        sufficiency_evaluator: EvidenceSufficiencyEvaluator | None = None,
     ) -> None:
         self._retrieval_service = retrieval_service
         self._llm_provider = llm_provider
         self._query_repository = query_repository
         self._settings = settings
+        self._citation_service = citation_service or CitationService()
+        self._sufficiency_evaluator = sufficiency_evaluator or EvidenceSufficiencyEvaluator()
 
     async def answer_question(
         self,
@@ -63,7 +77,7 @@ class GenerationService:
         *,
         request_id: str | None = None,
     ) -> ChatQueryResponse:
-        """Retrieve relevant evidence, generate grounded JSON output, and log telemetry."""
+        """Retrieve evidence, generate answer, verify citations, evaluate sufficiency, and log."""
         started = time.perf_counter()
         resolved_request_id = (request_id or uuid.uuid4().hex)[:64]
 
@@ -78,17 +92,25 @@ class GenerationService:
         retrieved_chunk_ids = [str(chunk.chunk_id) for chunk in retrieval_result.chunks]
 
         if not retrieval_result.chunks:
+            empty_report = await self._citation_service.verify_citations(
+                (),
+                retrieved_chunks=(),
+                scoped_document_ids=request.document_ids,
+            )
+            empty_decision = self._sufficiency_evaluator.evaluate(
+                question=request.question,
+                retrieved_chunks=(),
+                llm_output=None,
+                verification_report=empty_report,
+            )
             latency_ms = max(0, int((time.perf_counter() - started) * 1000))
-            empty_output = StructuredLLMOutput(
-                status=AnswerStatus.INSUFFICIENT_EVIDENCE,
-                answer=(
-                    "Insufficient evidence: no matching document passages were retrieved "
-                    "to answer this question."
-                ),
-                evidence_references=[],
-                sufficiency_explanation=(
-                    "Hybrid retrieval returned zero relevant passages for the query."
-                ),
+            empty_answer = (
+                "Insufficient evidence: no matching document passages were retrieved "
+                "to answer this question."
+            )
+            empty_explanation = (
+                empty_decision.reason
+                or "Hybrid retrieval returned zero relevant passages for the query."
             )
             token_usage = TokenUsage(
                 prompt_tokens=0,
@@ -101,7 +123,10 @@ class GenerationService:
                 question=request.question,
                 document_ids=scoped_doc_ids,
                 retrieved_chunk_ids=retrieved_chunk_ids,
-                output=empty_output,
+                answer=empty_answer,
+                abstained=True,
+                citations=[],
+                invalid_citation_count=0,
                 provider=self._llm_provider.provider_name,
                 model=self._llm_provider.model_name,
                 status=QueryLogStatus.INSUFFICIENT_EVIDENCE,
@@ -113,7 +138,13 @@ class GenerationService:
                 query_log_id=query_log.id,
                 request_id=resolved_request_id,
                 question=request.question,
-                output=empty_output,
+                status=AnswerStatus.INSUFFICIENT_EVIDENCE,
+                answer=empty_answer,
+                sufficiency_explanation=empty_explanation,
+                abstained=True,
+                abstention_reason=empty_decision.reason,
+                verified_citations=[],
+                invalid_citation_count=0,
                 provider=self._llm_provider.provider_name,
                 model=self._llm_provider.model_name,
                 latency_ms=latency_ms,
@@ -164,18 +195,59 @@ class GenerationService:
             )
             raise
 
-        latency_ms = max(0, int((time.perf_counter() - started) * 1000))
-        log_status = (
-            QueryLogStatus.INSUFFICIENT_EVIDENCE
-            if parsed.output.status == AnswerStatus.INSUFFICIENT_EVIDENCE
-            else QueryLogStatus.SUCCEEDED
+        verification_report = await self._citation_service.verify_citations(
+            parsed.output.evidence_references,
+            retrieved_chunks=retrieval_result.chunks,
+            scoped_document_ids=request.document_ids,
         )
+        decision = self._sufficiency_evaluator.evaluate(
+            question=request.question,
+            retrieved_chunks=retrieval_result.chunks,
+            llm_output=parsed.output,
+            verification_report=verification_report,
+        )
+
+        if decision.abstained:
+            final_citations: list[VerifiedCitation] = []
+            abstention_reason = decision.reason or parsed.output.sufficiency_explanation
+            if parsed.output.status == AnswerStatus.INSUFFICIENT_EVIDENCE:
+                final_answer = parsed.output.answer
+            else:
+                final_answer = (
+                    f"Insufficient evidence: {abstention_reason}"
+                    if abstention_reason
+                    else ABSTENTION_FALLBACK_ANSWER
+                )
+            final_explanation = abstention_reason
+            log_status = QueryLogStatus.INSUFFICIENT_EVIDENCE
+        else:
+            final_citations = list(verification_report.verified_citations)
+            abstention_reason = None
+            final_answer = parsed.output.answer
+            final_explanation = parsed.output.sufficiency_explanation
+            log_status = QueryLogStatus.SUCCEEDED
+
+        citations_log_payload = [
+            VerifiedCitationResponse(
+                document_id=cit.document_id,
+                filename=cit.filename,
+                chunk_id=cit.chunk_id,
+                page_number=cit.page_number,
+                quoted_text=cit.quoted_text,
+            ).model_dump(mode="json")
+            for cit in final_citations
+        ]
+
+        latency_ms = max(0, int((time.perf_counter() - started) * 1000))
         query_log = await self._persist_query_log(
             request_id=resolved_request_id,
             question=request.question,
             document_ids=scoped_doc_ids,
             retrieved_chunk_ids=retrieved_chunk_ids,
-            output=parsed.output,
+            answer=final_answer,
+            abstained=decision.abstained,
+            citations=citations_log_payload,
+            invalid_citation_count=verification_report.invalid_count,
             provider=parsed.provider,
             model=parsed.model,
             status=log_status,
@@ -185,15 +257,18 @@ class GenerationService:
         )
 
         logger.info(
-            "Completed grounded answer generation",
+            "Completed grounded answer verification",
             extra={
                 "request_id": resolved_request_id,
                 "query_id": str(query_log.id),
                 "provider": parsed.provider,
                 "model": parsed.model,
-                "status": parsed.output.status.value,
+                "status": decision.status.value,
+                "abstained": decision.abstained,
+                "triggered_rules": [rule.value for rule in decision.triggered_rules],
                 "retrieved_chunk_count": len(retrieval_result.chunks),
-                "evidence_reference_count": len(parsed.output.evidence_references),
+                "verified_citation_count": len(final_citations),
+                "invalid_citation_count": verification_report.invalid_count,
                 "latency_ms": latency_ms,
                 "prompt_tokens": token_usage.prompt_tokens if token_usage else None,
                 "completion_tokens": token_usage.completion_tokens if token_usage else None,
@@ -205,7 +280,13 @@ class GenerationService:
             query_log_id=query_log.id,
             request_id=resolved_request_id,
             question=request.question,
-            output=parsed.output,
+            status=decision.status,
+            answer=final_answer,
+            sufficiency_explanation=final_explanation,
+            abstained=decision.abstained,
+            abstention_reason=abstention_reason,
+            verified_citations=final_citations,
+            invalid_citation_count=verification_report.invalid_count,
             provider=parsed.provider,
             model=parsed.model,
             latency_ms=latency_ms,
@@ -220,7 +301,10 @@ class GenerationService:
         question: str,
         document_ids: list[str],
         retrieved_chunk_ids: list[str],
-        output: StructuredLLMOutput | None,
+        answer: str,
+        abstained: bool,
+        citations: list[dict[str, Any]],
+        invalid_citation_count: int,
         provider: str,
         model: str,
         status: QueryLogStatus,
@@ -229,23 +313,15 @@ class GenerationService:
         token_usage: TokenUsage | None,
     ) -> QueryLog:
         """Persist a QueryLog row and roll back cleanly if persistence fails."""
-        references_payload = (
-            [ref.model_dump(mode="json") for ref in output.evidence_references]
-            if output is not None
-            else []
-        )
-        abstained = (
-            output.status == AnswerStatus.INSUFFICIENT_EVIDENCE if output is not None else True
-        )
         record = QueryLog(
             request_id=request_id,
             question=question,
             document_ids=document_ids,
             retrieved_chunk_ids=retrieved_chunk_ids,
-            answer=output.answer if output is not None else "",
+            answer=answer,
             abstained=abstained,
-            citations=references_payload,
-            invalid_citation_count=0,
+            citations=citations,
+            invalid_citation_count=invalid_citation_count,
             provider=provider,
             model=model,
             status=status.value,
@@ -299,7 +375,10 @@ class GenerationService:
                 question=question,
                 document_ids=document_ids,
                 retrieved_chunk_ids=retrieved_chunk_ids,
-                output=None,
+                answer="",
+                abstained=True,
+                citations=[],
+                invalid_citation_count=0,
                 provider=provider,
                 model=model,
                 status=QueryLogStatus.FAILED,
@@ -329,34 +408,57 @@ class GenerationService:
         query_log_id: uuid.UUID,
         request_id: str,
         question: str,
-        output: StructuredLLMOutput,
+        status: AnswerStatus,
+        answer: str,
+        sufficiency_explanation: str,
+        abstained: bool,
+        abstention_reason: str | None,
+        verified_citations: list[VerifiedCitation],
+        invalid_citation_count: int,
         provider: str,
         model: str,
         latency_ms: int,
         token_usage: TokenUsage,
         retrieval_result: RetrievalResult,
+        report: CitationVerificationReport | None = None,  # noqa: ARG002
     ) -> ChatQueryResponse:
+        verified_payload = [
+            VerifiedCitationResponse(
+                document_id=cit.document_id,
+                filename=cit.filename,
+                chunk_id=cit.chunk_id,
+                page_number=cit.page_number,
+                quoted_text=cit.quoted_text,
+            )
+            for cit in verified_citations
+        ]
+        reference_payload = [
+            EvidenceReferenceResponse(
+                document_id=cit.document_id,
+                chunk_id=cit.chunk_id,
+                filename=cit.filename,
+                page_number=cit.page_number,
+                quoted_text=cit.quoted_text,
+            )
+            for cit in verified_citations
+        ]
         return ChatQueryResponse(
             query_id=query_log_id,
             question=question,
-            status=output.status,
-            answer=output.answer,
-            sufficiency_explanation=output.sufficiency_explanation,
-            abstained=output.status == AnswerStatus.INSUFFICIENT_EVIDENCE,
-            evidence_references=[
-                EvidenceReferenceResponse(
-                    document_id=ref.document_id,
-                    chunk_id=ref.chunk_id,
-                    quoted_text=ref.quoted_text,
-                )
-                for ref in output.evidence_references
-            ],
+            status=status,
+            answer=answer,
+            sufficiency_explanation=sufficiency_explanation,
+            abstained=abstained,
+            abstention_reason=abstention_reason,
+            citations=verified_payload,
+            evidence_references=reference_payload,
             evidence=[self._to_evidence_chunk(chunk) for chunk in retrieval_result.chunks],
             metadata=GenerationMetadataResponse(
                 request_id=request_id,
                 provider=provider,
                 model=model,
                 latency_ms=latency_ms,
+                invalid_citation_count=invalid_citation_count,
                 token_usage=token_usage,
                 lexical_hit_count=retrieval_result.lexical_hit_count,
                 vector_hit_count=retrieval_result.vector_hit_count,

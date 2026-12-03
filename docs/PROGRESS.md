@@ -1,17 +1,35 @@
 # Progress Log — VeriDoc
 
 ## Current Status
-- **Active Phase**: Milestone 7 Complete (Awaiting Approval for Milestone 8)
+- **Active Phase**: Milestone 8 Complete (Awaiting Approval for Milestone 9)
 - **Branch**: `main`
-- **Implemented Code**: Foundation package (`app/`), Alembic migrations (`0001`, `0002` HNSW, `0003` `query_logs`), SQLAlchemy ORM models, Document Management API (`/api/v1/documents`), PyMuPDF parser, structure-aware chunker, `BAAI/bge-small-en-v1.5` embedder, repositories (`DocumentRepository`, `ChunkRepository`, `IngestionJobRepository`, `QueryRepository`), `IngestionPipeline`, `IngestionService`, Redis/ARQ worker (`app/workers/`), hybrid retrieval (`app/retrieval/` + `RetrievalService`), grounded LLM layer (`app/llm/`, `GenerationService`, `POST /api/v1/chat/query`), and unit + integration tests (`tests/`).
+- **Implemented Code**: Foundation package (`app/`), Alembic migrations (`0001`, `0002` HNSW, `0003` `query_logs`), SQLAlchemy ORM models, Document Management API (`/api/v1/documents`), PyMuPDF parser, structure-aware chunker, `BAAI/bge-small-en-v1.5` embedder, repositories (`DocumentRepository`, `ChunkRepository`, `IngestionJobRepository`, `QueryRepository`), `IngestionPipeline`, `IngestionService`, Redis/ARQ worker (`app/workers/`), hybrid retrieval (`app/retrieval/` + `RetrievalService`), grounded LLM layer (`app/llm/`, `GenerationService`, `POST /api/v1/chat/query`), deterministic citation verification (`CitationService`), evidence sufficiency & abstention (`EvidenceSufficiencyEvaluator`), and unit + integration tests (`tests/`).
 
 ---
 
 ## Milestone History
 
+### Milestone 8 — Citation Verification & Evidence-Based Abstention
+- **Status**: Completed (Awaiting Approval for Milestone 9)
+- **Date**: 2026-12-03
+- **Summary**:
+  - Added `CitationVerificationStatus` (`VALID`, `INVALID`, `NOT_RETRIEVED`, `METADATA_MISMATCH`, `QUOTE_MISMATCH`) in `app/core/constants.py` and authoritative persisted chunk+document lookup (`ChunkRepository.get_chunks_with_documents_by_ids` / `PersistedChunkRecord`) in `app/repositories/chunk_repository.py`.
+  - Extended `EvidenceReference` (`filename`, `page_number`), grounded prompt instructions (`app/llm/prompts.py`), and `MockLLMProvider` (`app/llm/providers/mock.py`) to include complete citation metadata while keeping strict Pydantic validation (`app/llm/output_parser.py`).
+  - Implemented `CitationService` (`app/services/citation_service.py`) to verify document existence/completion, chunk existence/ownership, retrieved-set membership, requested document scope, persisted page number and filename, documented whitespace-only quote normalization (`normalize_quote_whitespace`), malformed/missing metadata rejection, and duplicate citation stripping.
+  - Implemented independent `EvidenceSufficiencyEvaluator` (`app/services/abstention_service.py`) evaluating `NO_RETRIEVED_EVIDENCE`, `LLM_INSUFFICIENT_EVIDENCE`, `ALL_CITATIONS_FAILED_VERIFICATION`, `NO_VALID_CITATIONS`, `WEAK_OR_UNRELATED_EVIDENCE`, `UNRESOLVED_CONTRADICTION`, and `ANSWER_BEYOND_EVIDENCE`.
+  - Integrated citation verification and abstention into `GenerationService` (`app/services/generation_service.py`), `app/schemas/chat.py` (`citations`, `abstention_reason`, `metadata.invalid_citation_count`), `app/api/dependencies.py`, and `query_logs` persistence without requiring a new migration.
+  - Added comprehensive unit tests (`tests/unit/test_citation_verification.py`, `tests/unit/test_abstention.py`) and PostgreSQL + pgvector integration tests (`tests/integration/test_chat_query.py`).
+- **Tests & Checks Run**:
+  - `pytest`: 99 passed, 0 failed, 0 skipped (78 unit tests + 21 live PostgreSQL/pgvector/Redis integration tests, using mocked LLM calls).
+  - `ruff check app tests migrations` and `ruff format --check app tests migrations`: passed cleanly across 91 files.
+- **Known Limitations / Notes**:
+  - Deterministic citation verification proves source provenance (document, chunk, scope, metadata, retrieved status, normalized quote), **not** semantic entailment; faithfulness evaluation belongs to Milestone 9.
+  - Heuristic contradiction and overclaiming checks catch conflicting numeric units, direct modal polarity opposites, and ungrounded identifiers/numbers, rather than arbitrary semantic paraphrasing.
+
 ### Milestone 7 — LLM Generation
-- **Status**: Completed (Awaiting Approval for Milestone 8)
+- **Status**: Completed (Pushed to `origin/main`)
 - **Date**: 2026-12-02
+- **Commit**: `8431d05d32c3cf9d88b7ca793ea2d26e77a4cf38` (`8431d05`)
 - **Summary**:
   - Pinned `google-genai==2.8.0` in `pyproject.toml` and installed into the Python 3.12 `.venv`.
   - Added LLM settings (`llm_provider`, `gemini_api_key`, `gemini_model`, `llm_temperature`, `llm_max_output_tokens`, `llm_timeout_seconds`) in `app/core/config.py`, `.env.example`, and `docker-compose.yml`, plus `LLM_CONFIG_ERROR`, `LLM_PROVIDER_ERROR`, `LLM_TIMEOUT`, and `LLM_OUTPUT_INVALID` error codes/exceptions in `app/core/`.

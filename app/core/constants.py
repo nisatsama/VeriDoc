@@ -74,6 +74,16 @@ class QueryLogStatus(StrEnum):
     FAILED = "FAILED"
 
 
+class CitationVerificationStatus(StrEnum):
+    """Deterministic per-citation provenance verification outcome."""
+
+    VALID = "VALID"
+    INVALID = "INVALID"
+    NOT_RETRIEVED = "NOT_RETRIEVED"
+    METADATA_MISMATCH = "METADATA_MISMATCH"
+    QUOTE_MISMATCH = "QUOTE_MISMATCH"
+
+
 class DocumentStatus(StrEnum):
     """Lifecycle states for uploaded documents."""
 

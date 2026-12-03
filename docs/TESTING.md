@@ -21,6 +21,7 @@ tests/
 ├── conftest.py          # Shared FastAPI app, settings, and TestClient fixtures
 ├── unit/                # Fast isolated unit tests (no live DB, Redis, or external APIs)
 │   ├── test_chunker.py
+│   ├── test_citation_verification.py
 │   ├── test_config.py
 │   ├── test_document_validation.py
 │   ├── test_embeddings.py
@@ -30,7 +31,8 @@ tests/
 │   ├── test_llm.py
 │   ├── test_logging.py
 │   ├── test_pdf_parser.py
-│   └── test_retrieval.py
+│   ├── test_retrieval.py
+│   └── test_abstention.py
 └── integration/         # PostgreSQL + pgvector, Redis/ARQ, Alembic, and repository/API tests
     ├── conftest.py
     ├── test_async_ingestion.py

@@ -1,5 +1,6 @@
 """PostgreSQL integration tests for POST /api/v1/chat/query and query_logs."""
 
+import json
 import math
 import uuid
 
@@ -141,12 +142,19 @@ async def test_chat_query_success_filters_and_persists_query_log(
     body = response.json()
     assert body["status"] == AnswerStatus.ANSWERED.value
     assert body["abstained"] is False
+    assert body["abstention_reason"] is None
+    assert len(body["citations"]) == 1
+    assert body["citations"][0]["document_id"] == str(doc_hr)
+    assert body["citations"][0]["chunk_id"] == str(chunk_hr)
+    assert body["citations"][0]["filename"] == "hr_handbook.pdf"
+    assert body["citations"][0]["page_number"] == 3
     assert body["evidence_references"][0]["document_id"] == str(doc_hr)
     assert body["evidence_references"][0]["chunk_id"] == str(chunk_hr)
     assert len(body["evidence"]) == 1
     assert body["evidence"][0]["document_id"] == str(doc_hr)
     assert body["evidence"][0]["page_number"] == 3
     assert body["metadata"]["request_id"] == "corr-test-100"
+    assert body["metadata"]["invalid_citation_count"] == 0
     assert body["metadata"]["provider"] == "mock"
     assert body["metadata"]["token_usage"]["total_tokens"] == 165
 
@@ -158,6 +166,11 @@ async def test_chat_query_success_filters_and_persists_query_log(
         ).scalar_one()
         assert stored.request_id == "corr-test-100"
         assert stored.status == QueryLogStatus.SUCCEEDED.value
+        assert stored.abstained is False
+        assert stored.invalid_citation_count == 0
+        assert len(stored.citations) == 1
+        assert stored.citations[0]["filename"] == "hr_handbook.pdf"
+        assert stored.citations[0]["page_number"] == 3
         assert stored.document_ids == [str(doc_hr)]
         assert stored.retrieved_chunk_ids == [str(chunk_hr)]
         assert stored.token_usage == {
@@ -272,3 +285,145 @@ async def test_chat_query_prompt_injection_errors_and_missing_key(
     )
     assert missing_key_resp.status_code == 503
     assert missing_key_resp.json()["error"]["code"] == ErrorCode.LLM_CONFIG_ERROR
+
+
+@pytest.mark.integration
+async def test_chat_query_citation_verification_partial_stripping_and_abstention(
+    db_engine: AsyncEngine,
+    integration_app: FastAPI,
+    integration_client: TestClient,
+) -> None:
+    """Verifies partial invalid citation stripping, total failure abstention, and contradictions."""
+    factory = async_sessionmaker(bind=db_engine, class_=AsyncSession, expire_on_commit=False)
+    async with factory() as session:
+        doc_v1, chunk_v1 = await _seed_document_with_chunk(
+            session,
+            filename="leave_policy_v1.pdf",
+            status=DocumentStatus.COMPLETED,
+            content="Full-time employees receive 15 days of paid annual leave per year.",
+            page_number=2,
+            vec_index=0,
+        )
+        doc_ops, chunk_unretrieved = await _seed_document_with_chunk(
+            session,
+            filename="ops_manual.pdf",
+            status=DocumentStatus.COMPLETED,
+            content="Nightly PostgreSQL backups execute at 02:00 UTC.",
+            page_number=9,
+            vec_index=1,
+        )
+
+    assert chunk_v1 is not None and chunk_unretrieved is not None
+    integration_app.dependency_overrides[get_embedder] = lambda: _ChatTestEmbedder()
+
+    # 1. Mixed citations: 1 valid + 1 unretrieved DB chunk -> ANSWERED with invalid stripped.
+    mixed_json = json.dumps(
+        {
+            "status": "ANSWERED",
+            "answer": "Full-time employees receive 15 days of paid annual leave per year.",
+            "evidence_references": [
+                {
+                    "document_id": str(doc_v1),
+                    "chunk_id": str(chunk_v1),
+                    "filename": "leave_policy_v1.pdf",
+                    "page_number": 2,
+                    "quoted_text": "15 days of paid annual leave",
+                },
+                {
+                    "document_id": str(doc_ops),
+                    "chunk_id": str(chunk_unretrieved),
+                    "filename": "ops_manual.pdf",
+                    "page_number": 9,
+                    "quoted_text": "Nightly PostgreSQL backups",
+                },
+            ],
+            "sufficiency_explanation": "Supported by leave_policy_v1.pdf.",
+        }
+    )
+    integration_app.dependency_overrides[get_llm_provider] = lambda: MockLLMProvider(
+        responses=[mixed_json]
+    )
+    mixed_resp = integration_client.post(
+        "/api/v1/chat/query",
+        json={
+            "question": "How many days of paid annual leave do employees receive?",
+            "document_ids": [str(doc_v1)],
+        },
+    )
+    assert mixed_resp.status_code == 200
+    mixed_body = mixed_resp.json()
+    assert mixed_body["status"] == AnswerStatus.ANSWERED.value
+    assert mixed_body["abstained"] is False
+    assert len(mixed_body["citations"]) == 1
+    assert mixed_body["citations"][0]["chunk_id"] == str(chunk_v1)
+    assert mixed_body["metadata"]["invalid_citation_count"] == 1
+
+    # 2. All citations invalid (wrong page + fabricated quote) -> INSUFFICIENT_EVIDENCE abstention.
+    all_invalid_json = json.dumps(
+        {
+            "status": "ANSWERED",
+            "answer": "Full-time employees receive 30 days of paid annual leave.",
+            "evidence_references": [
+                {
+                    "document_id": str(doc_v1),
+                    "chunk_id": str(chunk_v1),
+                    "filename": "leave_policy_v1.pdf",
+                    "page_number": 99,
+                    "quoted_text": "30 days of paid annual leave",
+                }
+            ],
+            "sufficiency_explanation": "Cited leave_policy_v1.pdf.",
+        }
+    )
+    integration_app.dependency_overrides[get_llm_provider] = lambda: MockLLMProvider(
+        responses=[all_invalid_json]
+    )
+    abstain_resp = integration_client.post(
+        "/api/v1/chat/query",
+        json={
+            "question": "How many days of paid annual leave do employees receive?",
+            "document_ids": [str(doc_v1)],
+        },
+    )
+    assert abstain_resp.status_code == 200
+    abstain_body = abstain_resp.json()
+    assert abstain_body["status"] == AnswerStatus.INSUFFICIENT_EVIDENCE.value
+    assert abstain_body["abstained"] is True
+    assert abstain_body["abstention_reason"] is not None
+    assert abstain_body["citations"] == []
+    assert abstain_body["evidence_references"] == []
+    assert abstain_body["metadata"]["invalid_citation_count"] == 1
+
+    # Verify PostgreSQL QueryLog persisted final abstention telemetry accurately.
+    abstain_query_id = uuid.UUID(abstain_body["query_id"])
+    async with factory() as session:
+        abstain_log = (
+            await session.execute(select(QueryLog).where(QueryLog.id == abstain_query_id))
+        ).scalar_one()
+        assert abstain_log.status == QueryLogStatus.INSUFFICIENT_EVIDENCE.value
+        assert abstain_log.abstained is True
+        assert abstain_log.invalid_citation_count == 1
+        assert abstain_log.citations == []
+
+    # 3. Seed contradicting doc_v2 and query across both docs -> contradiction abstention.
+    async with factory() as session:
+        await _seed_document_with_chunk(
+            session,
+            filename="leave_policy_v2.pdf",
+            status=DocumentStatus.COMPLETED,
+            content="Full-time employees receive 25 days of paid annual leave per year.",
+            page_number=1,
+            vec_index=0,
+        )
+
+    integration_app.dependency_overrides[get_llm_provider] = lambda: MockLLMProvider()
+    conflict_resp = integration_client.post(
+        "/api/v1/chat/query",
+        json={"question": "How many days of paid annual leave do employees receive?", "top_k": 5},
+    )
+    assert conflict_resp.status_code == 200
+    conflict_body = conflict_resp.json()
+    assert conflict_body["status"] == AnswerStatus.INSUFFICIENT_EVIDENCE.value
+    assert conflict_body["abstained"] is True
+    assert "contradictory" in conflict_body["abstention_reason"].lower()
+    assert conflict_body["citations"] == []

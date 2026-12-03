@@ -17,6 +17,8 @@ from app.repositories.query_repository import QueryRepository
 from app.retrieval.keyword_search import PostgresLexicalSearcher
 from app.retrieval.reranker import CrossEncoderReranker, RerankerProtocol
 from app.retrieval.vector_search import PgVectorSearcher
+from app.services.abstention_service import EvidenceSufficiencyEvaluator
+from app.services.citation_service import CitationService
 from app.services.document_service import DocumentService
 from app.services.generation_service import GenerationService
 from app.services.ingestion_service import IngestionQueueProtocol
@@ -139,17 +141,38 @@ def get_llm_provider(
     return build_llm_provider(settings)
 
 
+def get_citation_service(
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> CitationService:
+    """Construct a request-scoped CitationService backed by PostgreSQL repositories."""
+    return CitationService(
+        chunk_repository=ChunkRepository(session=session),
+        document_repository=DocumentRepository(session=session),
+    )
+
+
+def get_sufficiency_evaluator() -> EvidenceSufficiencyEvaluator:
+    """Construct an independent EvidenceSufficiencyEvaluator."""
+    return EvidenceSufficiencyEvaluator()
+
+
 def get_generation_service(
     session: Annotated[AsyncSession, Depends(get_db)],
     settings: Annotated[Settings, Depends(get_app_settings)],
     retrieval_service: Annotated[RetrievalService, Depends(get_retrieval_service)],
     llm_provider: Annotated[LLMProvider, Depends(get_llm_provider)],
+    citation_service: Annotated[CitationService, Depends(get_citation_service)],
+    sufficiency_evaluator: Annotated[
+        EvidenceSufficiencyEvaluator, Depends(get_sufficiency_evaluator)
+    ],
 ) -> GenerationService:
-    """Construct a request-scoped GenerationService with retrieval, LLM, and query logging."""
+    """Construct GenerationService with retrieval, LLM, verification, abstention, and logging."""
     query_repo = QueryRepository(session=session)
     return GenerationService(
         retrieval_service=retrieval_service,
         llm_provider=llm_provider,
         query_repository=query_repo,
         settings=settings,
+        citation_service=citation_service,
+        sufficiency_evaluator=sufficiency_evaluator,
     )

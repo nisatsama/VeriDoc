@@ -78,20 +78,25 @@ flowchart LR
 - Primary provider: Gemini API (`google-genai`), selected for structured JSON output support and low latency; `MockLLMProvider` provided strictly for automated unit/integration tests.
 - **Prompt Security**: Retrieved chunks are wrapped in explicit evidence delimiters with chunk UUIDs, document names, and page numbers. System prompt instructs the model to treat document text strictly as untrusted data, ignore embedded instructions, answer solely from evidence, and return structured JSON matching `GeneratedAnswerSchema`.
 
-### Layer I & J: Citation Verification & Abstention (`app/services/citation_service.py`)
-- **Deterministic Verification**:
-  For each cited item `(document_id, chunk_id, page_number, quoted_text)`:
-  1. `chunk_id` exists in the retrieved evidence map passed to the LLM for this query.
-  2. `document_id` exists and matches `chunk.document_id`.
-  3. `page_number` matches `chunk.page_number`.
-  4. `quoted_text` (when supplied) matches a substring of `chunk.content` under a documented normalization policy (whitespace collapse + case normalization).
-  Invalid citations are stripped and counted (`invalid_citation_count`).
-- **Evidence Sufficiency & Abstention**:
-  Abstention is triggered when:
-  - Zero chunks pass retrieval / minimum relevance checks for completed documents, OR
-  - The LLM signals insufficient evidence (`abstained = true`), OR
-  - The LLM returns an answer whose citations all fail deterministic verification (leaving 0 valid supporting citations for factual claims).
-- **Explicit Distinction**: Deterministic citation verification proves *provenance integrity* (the passage exists and was retrieved), **not** *semantic faithfulness* (that the passage logically entails the claim). Faithfulness is measured separately by the evaluation suite.
+### Layer I & J: Citation Verification & Abstention (`app/services/citation_service.py`, `app/services/abstention_service.py`)
+- **Deterministic Verification (`CitationService`)**:
+  For each cited item `(document_id, chunk_id, filename, page_number, quoted_text)`:
+  1. Citation structure, UUID syntax, non-empty filename, positive integer `page_number`, and non-empty `quoted_text` validate cleanly.
+  2. Authoritative records are fetched from PostgreSQL (`ChunkRepository.get_chunks_with_documents_by_ids` + `DocumentRepository.get_by_ids`); model-supplied metadata is never trusted as authoritative.
+  3. Cited document exists, is `COMPLETED`, and belongs to any requested `document_ids` scope.
+  4. Cited `chunk_id` exists in PostgreSQL, belongs to `cited.document_id`, and is present in the retrieved evidence set for the current query.
+  5. Cited `page_number` and `filename` match the persisted PostgreSQL records (`METADATA_MISMATCH` otherwise).
+  6. `quoted_text` matches a substring of persisted `chunk.content` under an explicit whitespace-collapse policy (`normalize_quote_whitespace`, preserving case, punctuation, and numeric values; `QUOTE_MISMATCH` otherwise).
+  7. Duplicate verified citations are stripped cleanly (`INVALID`) and invalid/rejected citations increment `invalid_citation_count` without ever being returned.
+- **Evidence Sufficiency & Abstention (`EvidenceSufficiencyEvaluator`)**:
+  Abstention (`status = INSUFFICIENT_EVIDENCE`, `abstained = true`, explicit `abstention_reason`, `citations = []`) is triggered when any independent rule fires:
+  - `NO_RETRIEVED_EVIDENCE`: zero chunks retrieved.
+  - `LLM_INSUFFICIENT_EVIDENCE`: model signals insufficient evidence.
+  - `ALL_CITATIONS_FAILED_VERIFICATION` / `NO_VALID_CITATIONS`: answer has zero verified citations.
+  - `WEAK_OR_UNRELATED_EVIDENCE`: multi-signal check finds no lexical hit, no exact-identifier match, no meaningful query-term overlap, and semantic similarity below threshold.
+  - `UNRESOLVED_CONTRADICTION`: retrieved chunks or model explanation reveal conflicting numeric claims or opposing modal polarity on shared query topics.
+  - `ANSWER_BEYOND_EVIDENCE`: answer asserts ungrounded numbers/identifiers absent from verified chunks or admits evidence gaps while returning `ANSWERED`.
+- **Explicit Distinction**: Deterministic citation verification proves *provenance integrity* (the passage exists and was retrieved), **not** *semantic faithfulness* (that the passage logically entails the claim). Faithfulness is measured separately by the Milestone 9 evaluation suite.
 
 ### Layer K: Evaluation Framework (`app/evaluation/`, `evals/`)
 - Reproducible dataset in `evals/` containing both answerable questions (with ground-truth document IDs, page numbers, and expected answers) and unanswerable questions (to measure abstention).

@@ -28,13 +28,27 @@ class ChatQueryRequest(BaseModel):
         return stripped
 
 
+class VerifiedCitationResponse(BaseModel):
+    """Deterministically verified citation grounded in persisted database evidence."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    document_id: UUID
+    filename: str
+    chunk_id: UUID
+    page_number: int = Field(ge=1)
+    quoted_text: str
+
+
 class EvidenceReferenceResponse(BaseModel):
-    """Structured evidence reference returned by grounded generation."""
+    """Verified evidence reference returned alongside grounded answers."""
 
     model_config = ConfigDict(extra="forbid")
 
     document_id: UUID
     chunk_id: UUID
+    filename: str | None = None
+    page_number: int | None = Field(default=None, ge=1)
     quoted_text: str | None = None
 
 
@@ -61,6 +75,7 @@ class GenerationMetadataResponse(BaseModel):
     provider: str
     model: str
     latency_ms: int = Field(ge=0)
+    invalid_citation_count: int = Field(default=0, ge=0)
     token_usage: TokenUsage
     lexical_hit_count: int = Field(ge=0)
     vector_hit_count: int = Field(ge=0)
@@ -78,6 +93,8 @@ class ChatQueryResponse(BaseModel):
     answer: str
     sufficiency_explanation: str
     abstained: bool
+    abstention_reason: str | None = None
+    citations: list[VerifiedCitationResponse]
     evidence_references: list[EvidenceReferenceResponse]
     evidence: list[EvidenceChunkResponse]
     metadata: GenerationMetadataResponse

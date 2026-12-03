@@ -14,6 +14,19 @@ from app.ingestion.chunker import DocumentChunkData
 
 
 @dataclass(frozen=True, slots=True)
+class PersistedChunkRecord:
+    """Authoritative persisted chunk and parent document metadata from PostgreSQL."""
+
+    chunk_id: UUID
+    document_id: UUID
+    document_status: str
+    filename: str
+    page_number: int
+    chunk_index: int
+    content: str
+
+
+@dataclass(frozen=True, slots=True)
 class ChunkSearchResult:
     """Chunk hit returned from pgvector cosine similarity search."""
 
@@ -84,6 +97,41 @@ class ChunkRepository:
             .order_by(DocumentChunk.chunk_index.asc())
         )
         return list((await self._session.execute(stmt)).scalars().all())
+
+    async def get_chunks_with_documents_by_ids(
+        self,
+        chunk_ids: Sequence[UUID],
+    ) -> dict[UUID, PersistedChunkRecord]:
+        """Fetch authoritative chunk and document metadata from PostgreSQL by chunk UUIDs."""
+        if not chunk_ids:
+            return {}
+        unique_ids = list(dict.fromkeys(chunk_ids))
+        stmt = (
+            select(
+                DocumentChunk.id,
+                DocumentChunk.document_id,
+                Document.status,
+                Document.filename,
+                DocumentChunk.page_number,
+                DocumentChunk.chunk_index,
+                DocumentChunk.content,
+            )
+            .join(Document, Document.id == DocumentChunk.document_id)
+            .where(DocumentChunk.id.in_(unique_ids))
+        )
+        rows = (await self._session.execute(stmt)).all()
+        return {
+            row.id: PersistedChunkRecord(
+                chunk_id=row.id,
+                document_id=row.document_id,
+                document_status=row.status,
+                filename=row.filename,
+                page_number=row.page_number,
+                chunk_index=row.chunk_index,
+                content=row.content,
+            )
+            for row in rows
+        }
 
     async def count_chunks_by_document(self, document_id: UUID) -> int:
         """Return total persisted chunks for a document."""

@@ -138,7 +138,7 @@ Answers a natural-language question grounded in completed uploaded documents.
   - `top_k`: optional integer (`1..20`, default from config).
   - `use_reranker`: optional boolean (default `false`).
 
-- **Response `200 OK` (Milestone 7 — Structured Grounded Generation; Milestone 8 adds deterministic `citations` verification & `abstention_reason`)**:
+- **Response `200 OK` (Milestone 8 — Verified Citations & Evidence-Based Abstention)**:
 ```json
 {
   "query_id": "a1b2c3d4-...",
@@ -147,10 +147,22 @@ Answers a natural-language question grounded in completed uploaded documents.
   "answer": "Employees become eligible for paid leave after completing twelve months of continuous service.",
   "sufficiency_explanation": "Directly supported by Section 4.2 of hr_policy_2026.pdf.",
   "abstained": false,
+  "abstention_reason": null,
+  "citations": [
+    {
+      "document_id": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+      "filename": "hr_policy_2026.pdf",
+      "chunk_id": "9f8e7d6c-...",
+      "page_number": 3,
+      "quoted_text": "Employees are eligible for paid leave after completing twelve months of continuous service."
+    }
+  ],
   "evidence_references": [
     {
       "document_id": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
       "chunk_id": "9f8e7d6c-...",
+      "filename": "hr_policy_2026.pdf",
+      "page_number": 3,
       "quoted_text": "Employees are eligible for paid leave after completing twelve months of continuous service."
     }
   ],
@@ -170,6 +182,7 @@ Answers a natural-language question grounded in completed uploaded documents.
     "provider": "gemini",
     "model": "gemini-2.5-flash",
     "latency_ms": 420,
+    "invalid_citation_count": 0,
     "lexical_hit_count": 1,
     "vector_hit_count": 1,
     "reranked": false,

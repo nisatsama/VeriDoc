@@ -11,7 +11,9 @@ from app.llm.provider import LLMRequest, LLMResponse, TokenUsage
 _CHUNK_ATTR_RE = re.compile(
     r'<untrusted_document_chunk\s+index="\d+"\s+'
     r'document_id="([^"]+)"\s+'
-    r'chunk_id="([^"]+)"[^>]*>\n(.*?)\n</untrusted_document_chunk>',
+    r'chunk_id="([^"]+)"\s+'
+    r'filename="([^"]+)"\s+'
+    r'page_number="(\d+)"[^>]*>\n(.*?)\n</untrusted_document_chunk>',
     re.DOTALL,
 )
 
@@ -28,7 +30,7 @@ def _default_grounded_response(request: LLMRequest) -> str:
         }
         return json.dumps(payload)
 
-    doc_id, chunk_id, content = matches[0]
+    doc_id, chunk_id, filename, page_str, content = matches[0]
     snippet = content.strip().splitlines()[0][:240] if content.strip() else ""
     payload = {
         "status": AnswerStatus.ANSWERED.value,
@@ -37,6 +39,8 @@ def _default_grounded_response(request: LLMRequest) -> str:
             {
                 "document_id": doc_id,
                 "chunk_id": chunk_id,
+                "filename": filename,
+                "page_number": int(page_str),
                 "quoted_text": snippet or None,
             }
         ],

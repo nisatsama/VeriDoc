@@ -7,9 +7,9 @@ from uuid import UUID
 import streamlit as st
 
 from frontend.api_client import VeriDocAPIClient
+from frontend.components.citation_panel import render_chat_response
 from frontend.exceptions import BackendAPIError, BackendConnectionError
 from frontend.models import (
-    AnswerStatus,
     ChatQueryRequestModel,
     ChatQueryResponseModel,
     DocumentModel,
@@ -36,23 +36,6 @@ def build_chat_request(
         top_k=top_k,
         use_reranker=use_reranker,
     )
-
-
-def _render_basic_response(entry: ChatQueryResponseModel) -> None:
-    """Render structured response text cleanly inside conversation history."""
-    with st.chat_message("user"):
-        st.markdown(entry.question)
-
-    with st.chat_message("assistant"):
-        if entry.abstained or entry.status == AnswerStatus.INSUFFICIENT_EVIDENCE:
-            reason = entry.abstention_reason or entry.sufficiency_explanation
-            st.warning(f"Abstained (Insufficient Evidence): {reason}")
-        else:
-            st.markdown(entry.answer)
-            st.caption(
-                f"Verified citations: {len(entry.citations)} · "
-                f"Latency: {entry.metadata.latency_ms} ms"
-            )
 
 
 def _format_ready_doc(doc: DocumentModel) -> str:
@@ -145,7 +128,7 @@ def render_chat_page(client: VeriDocAPIClient) -> None:
             st.rerun()
 
     for entry in history:
-        _render_basic_response(entry)
+        render_chat_response(entry)
 
     with st.form("ask_documents_form", clear_on_submit=True):
         question_input = st.text_area(

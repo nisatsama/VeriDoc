@@ -6,8 +6,17 @@ import streamlit as st
 
 from frontend.api_client import VeriDocAPIClient
 from frontend.exceptions import BackendAPIError, BackendConnectionError, FileValidationError
-from frontend.formatting import format_file_size, format_timestamp
-from frontend.models import DocumentUploadResponseModel
+from frontend.formatting import (
+    format_file_size,
+    format_timestamp,
+    get_status_label_and_tone,
+)
+from frontend.models import (
+    DocumentModel,
+    DocumentStatus,
+    DocumentStatusResponseModel,
+    DocumentUploadResponseModel,
+)
 from frontend.pages import render_backend_error
 from frontend.validation import validate_pdf_upload
 
@@ -88,8 +97,138 @@ def render_upload_section(client: VeriDocAPIClient) -> None:
                 )
 
 
+def _format_document_option(doc: DocumentModel) -> str:
+    label, _ = get_status_label_and_tone(doc.status.value)
+    return f"{doc.filename} [{label}] ({str(doc.id)[:8]})"
+
+
+def render_document_library_section(client: VeriDocAPIClient) -> None:
+    """Render document listing, status filtering, detail inspection, and deletion."""
+    st.subheader("Uploaded Documents")
+
+    filter_col, refresh_col = st.columns([3, 1])
+    with filter_col:
+        status_choice = st.selectbox(
+            "Filter by status",
+            options=["ALL", *[status.value for status in DocumentStatus]],
+            key="doc_library_status_filter",
+        )
+    with refresh_col:
+        st.write("")
+        st.write("")
+        if st.button("Refresh Library", key="doc_library_refresh_btn", use_container_width=True):
+            st.rerun()
+
+    status_filter = None if status_choice == "ALL" else DocumentStatus(status_choice)
+
+    with st.spinner("Loading documents..."):
+        try:
+            doc_list = client.list_all_documents(status=status_filter)
+        except (BackendConnectionError, BackendAPIError) as exc:
+            render_backend_error(exc, context="Could not load documents")
+            return
+
+    if not doc_list.items:
+        if status_filter is None:
+            st.info("No documents uploaded yet. Upload a PDF above to begin.")
+        else:
+            st.info(f"No documents currently match status `{status_filter.value}`.")
+        return
+
+    st.caption(f"Showing {len(doc_list.items)} of {doc_list.total} document(s).")
+    table_rows = []
+    for doc in doc_list.items:
+        label, _ = get_status_label_and_tone(doc.status.value)
+        table_rows.append(
+            {
+                "Filename": doc.filename,
+                "Status": label,
+                "Pages": doc.page_count if doc.page_count is not None else "—",
+                "Size": format_file_size(doc.file_size),
+                "Uploaded": format_timestamp(doc.created_at),
+                "Document ID": str(doc.id),
+            }
+        )
+    st.dataframe(table_rows, use_container_width=True, hide_index=True)
+
+    st.divider()
+    st.subheader("Document Details")
+    doc_ids = [str(doc.id) for doc in doc_list.items]
+    doc_by_id = {str(doc.id): doc for doc in doc_list.items}
+
+    default_id = st.session_state.get("selected_document_id")
+    default_index = doc_ids.index(default_id) if default_id in doc_ids else 0
+
+    selected_id = st.selectbox(
+        "Select a document to inspect",
+        options=doc_ids,
+        index=default_index,
+        format_func=lambda doc_id: _format_document_option(doc_by_id[doc_id]),
+        key="doc_details_selector",
+    )
+    st.session_state["selected_document_id"] = selected_id
+
+    selected_doc = doc_by_id[selected_id]
+    try:
+        selected_doc = client.get_document(selected_id)
+    except (BackendConnectionError, BackendAPIError) as exc:
+        render_backend_error(exc, context="Failed to refresh document metadata")
+
+    doc_status_detail: DocumentStatusResponseModel | None = None
+    try:
+        doc_status_detail = client.get_document_status(selected_id)
+    except (BackendConnectionError, BackendAPIError) as exc:
+        render_backend_error(exc, context="Failed to fetch ingestion status")
+
+    label, tone = get_status_label_and_tone(selected_doc.status.value)
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("Status", label)
+    c2.metric("Pages", selected_doc.page_count if selected_doc.page_count is not None else "—")
+    c3.metric("File Size", format_file_size(selected_doc.file_size))
+    c4.metric(
+        "Ingestion Attempts",
+        doc_status_detail.attempts if doc_status_detail is not None else "—",
+    )
+
+    st.markdown(f"**Document ID:** `{selected_doc.id}`")
+    st.markdown(f"**Filename:** `{selected_doc.filename}`")
+    st.markdown(f"**Uploaded:** {format_timestamp(selected_doc.created_at)}")
+    st.markdown(f"**Last Updated:** {format_timestamp(selected_doc.updated_at)}")
+
+    if doc_status_detail is not None:
+        st.markdown(
+            f"**Latest Job:** `{doc_status_detail.job_id}` (`{doc_status_detail.job_status.value}`)"
+        )
+        if doc_status_detail.error_message:
+            st.error(f"Processing error: {doc_status_detail.error_message}")
+    elif tone == "error":
+        st.error("Document ingestion failed.")
+
+    with st.expander("Danger Zone — Delete Document"):
+        confirm_delete = st.checkbox(
+            f"Confirm permanent deletion of `{selected_doc.filename}`",
+            key=f"confirm_delete_{selected_doc.id}",
+        )
+        if st.button(
+            "Delete Document",
+            key=f"delete_doc_btn_{selected_doc.id}",
+            disabled=not confirm_delete,
+        ):
+            try:
+                client.delete_document(selected_doc.id)
+            except (BackendConnectionError, BackendAPIError) as exc:
+                render_backend_error(exc, context="Document deletion failed")
+            else:
+                if st.session_state.get("selected_document_id") == str(selected_doc.id):
+                    st.session_state.pop("selected_document_id", None)
+                st.success(f"Deleted `{selected_doc.filename}`.")
+                st.rerun()
+
+
 def render_documents_page(client: VeriDocAPIClient) -> None:
     """Render the Document Library workflow."""
     st.title("Document Library")
     st.caption("Upload PDFs for background ingestion and inspect persisted document status.")
     render_upload_section(client)
+    st.divider()
+    render_document_library_section(client)

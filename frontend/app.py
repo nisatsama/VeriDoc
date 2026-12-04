@@ -10,6 +10,7 @@ from frontend.api_client import VeriDocAPIClient
 from frontend.config import get_frontend_settings
 from frontend.exceptions import BackendAPIError, BackendConnectionError
 from frontend.pages import get_api_client
+from frontend.pages.chat import render_chat_page
 from frontend.pages.dashboard import render_dashboard_page
 from frontend.pages.documents import render_documents_page
 
@@ -43,6 +44,9 @@ def _render_page(selected_page: str, client: VeriDocAPIClient) -> None:
         return
     if selected_page == "Document Library":
         render_documents_page(client)
+        return
+    if selected_page == "Ask Documents":
+        render_chat_page(client)
         return
 
     st.info(f"{selected_page} is not enabled in this build.")

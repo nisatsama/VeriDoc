@@ -67,7 +67,6 @@ class VeriDocAPIClient:
                     params=params,
                     json=json,
                     files=files,
-                    timeout=timeout_seconds or self.settings.request_timeout_seconds,
                 )
             except httpx.TimeoutException as exc:
                 logger.warning("Backend request timed out", extra={"method": method, "path": path})

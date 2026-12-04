@@ -5,20 +5,38 @@ from __future__ import annotations
 import uuid
 
 import pytest
-from app.api.dependencies import get_llm_provider
+from app.api.dependencies import get_embedder, get_llm_provider
 from app.core.constants import DocumentStatus
-from app.db.models import Document, DocumentChunk
+from app.db.models import Document
 from app.db.models.evaluation_run import EvaluationRun
+from app.ingestion.chunker import DocumentChunkData
 from app.llm.providers.mock import MockLLMProvider
+from app.repositories.chunk_repository import ChunkRepository
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from frontend.api_client import VeriDocAPIClient
 from frontend.config import FrontendSettings
 from frontend.models import ChatQueryRequestModel
 from frontend.pages.documents import handle_pdf_upload
-from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 SAMPLE_PDF = b"%PDF-1.4\n1 0 obj\n<< /Title (Frontend Integration Test) >>\nendobj\n%%EOF\n"
+
+
+class _FrontendIntegrationEmbedder:
+    """Fast deterministic 384-dim embedder matching seeded document chunks."""
+
+    model_name = "frontend-integration-embedder"
+    dimension = 384
+
+    def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        return [self.embed_query(text) for text in texts]
+
+    def embed_query(self, query: str) -> list[float]:
+        vec = [0.0] * 384
+        idx = 0 if "remote" in query.lower() else 1
+        vec[idx] = 1.0
+        return vec
 
 
 @pytest.mark.integration
@@ -28,12 +46,15 @@ async def test_frontend_client_integrates_with_live_backend_endpoints(
     db_engine: AsyncEngine,
 ) -> None:
     """Exercise VeriDocAPIClient across health, upload, list, status, chat, evals, and delete."""
-    session_factory = async_sessionmaker(bind=db_engine, expire_on_commit=False)
+    session_factory = async_sessionmaker(
+        bind=db_engine,
+        class_=AsyncSession,
+        expire_on_commit=False,
+    )
 
-    # Seed a completed document+chunk for grounded chat query + a persisted eval run
     ready_doc_id = uuid.uuid4()
-    ready_chunk_id = uuid.uuid4()
     eval_run_id = uuid.uuid4()
+    unit_vec = [1.0] + [0.0] * 383
 
     async with session_factory() as session:
         session.add(
@@ -48,20 +69,26 @@ async def test_frontend_client_integrates_with_live_backend_endpoints(
                 page_count=2,
             )
         )
-        await session.flush()
-        session.add(
-            DocumentChunk(
-                id=ready_chunk_id,
-                document_id=ready_doc_id,
-                page_number=2,
-                chunk_index=0,
-                content=(
-                    "Employees may work remotely up to three days per week with manager approval."
-                ),
-                token_count=14,
-                embedding=[0.1] + [0.0] * 383,
-            )
+        await session.commit()
+
+        chunk_repo = ChunkRepository(session, embedding_dimension=384)
+        chunks = await chunk_repo.replace_document_chunks(
+            ready_doc_id,
+            [
+                DocumentChunkData(
+                    chunk_index=0,
+                    page_number=2,
+                    content=(
+                        "Employees may work remotely up to three days per week "
+                        "with manager approval."
+                    ),
+                    token_count=14,
+                )
+            ],
+            [unit_vec],
         )
+        assert len(chunks) == 1
+
         session.add(
             EvaluationRun(
                 id=eval_run_id,
@@ -74,25 +101,8 @@ async def test_frontend_client_integrates_with_live_backend_endpoints(
         )
         await session.commit()
 
-    def _mock_llm() -> MockLLMProvider:
-        return MockLLMProvider(
-            canned_response={
-                "status": "ANSWERED",
-                "answer": "Employees may work remotely up to three days per week.",
-                "evidence_references": [
-                    {
-                        "document_id": str(ready_doc_id),
-                        "chunk_id": str(ready_chunk_id),
-                        "filename": "remote_work_policy.pdf",
-                        "page_number": 2,
-                        "quoted_text": "Employees may work remotely up to three days per week",
-                    }
-                ],
-                "sufficiency_explanation": "Supported by remote_work_policy.pdf page 2.",
-            }
-        )
-
-    integration_app.dependency_overrides[get_llm_provider] = _mock_llm
+    integration_app.dependency_overrides[get_embedder] = lambda: _FrontendIntegrationEmbedder()
+    integration_app.dependency_overrides[get_llm_provider] = lambda: MockLLMProvider()
 
     fe_client = VeriDocAPIClient(
         settings=FrontendSettings(

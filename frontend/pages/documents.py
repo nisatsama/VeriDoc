@@ -5,6 +5,11 @@ from __future__ import annotations
 import streamlit as st
 
 from frontend.api_client import VeriDocAPIClient
+from frontend.components.status_badge import (
+    is_terminal_status,
+    poll_document_until_terminal,
+    render_status_banner,
+)
 from frontend.exceptions import BackendAPIError, BackendConnectionError, FileValidationError
 from frontend.formatting import (
     format_file_size,
@@ -196,11 +201,50 @@ def render_document_library_section(client: VeriDocAPIClient) -> None:
     st.markdown(f"**Last Updated:** {format_timestamp(selected_doc.updated_at)}")
 
     if doc_status_detail is not None:
-        st.markdown(
-            f"**Latest Job:** `{doc_status_detail.job_id}` (`{doc_status_detail.job_status.value}`)"
-        )
-        if doc_status_detail.error_message:
-            st.error(f"Processing error: {doc_status_detail.error_message}")
+        render_status_banner(doc_status_detail)
+        if not is_terminal_status(doc_status_detail.document_status):
+            track_col1, track_col2 = st.columns([1, 1])
+            with track_col1:
+                if st.button(
+                    "Refresh Status",
+                    key=f"refresh_status_btn_{selected_doc.id}",
+                    use_container_width=True,
+                ):
+                    st.rerun()
+            with track_col2:
+                if st.button(
+                    "Wait for Processing Completion",
+                    key=f"track_status_btn_{selected_doc.id}",
+                    type="primary",
+                    use_container_width=True,
+                ):
+                    placeholder = st.empty()
+
+                    def _show_progress(status_obj: DocumentStatusResponseModel, step: int) -> None:
+                        placeholder.info(
+                            f"Check {step}/{client.settings.status_poll_max_checks}: "
+                            f"`{status_obj.document_status.value}` "
+                            f"(job `{status_obj.job_status.value}`)"
+                        )
+
+                    try:
+                        final_status, _ = poll_document_until_terminal(
+                            client,
+                            str(selected_doc.id),
+                            poll_interval_seconds=client.settings.status_poll_interval_seconds,
+                            max_checks=client.settings.status_poll_max_checks,
+                            on_update=_show_progress,
+                        )
+                    except (BackendConnectionError, BackendAPIError) as exc:
+                        render_backend_error(exc, context="Status polling interrupted")
+                    else:
+                        if not is_terminal_status(final_status.document_status):
+                            st.warning(
+                                "Processing is still in progress after bounded wait. "
+                                "Use Refresh Status to check again."
+                            )
+                        else:
+                            st.rerun()
     elif tone == "error":
         st.error("Document ingestion failed.")
 

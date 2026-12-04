@@ -132,6 +132,34 @@ services:
       start_period: 15s
       retries: 3
 
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    container_name: veridoc-frontend
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      APP_NAME: ${APP_NAME:-VeriDoc}
+      BACKEND_BASE_URL: http://api:8000
+      API_V1_PREFIX: ${API_V1_PREFIX:-/api/v1}
+      MAX_UPLOAD_SIZE_MB: ${MAX_UPLOAD_SIZE_MB:-20}
+      REQUEST_TIMEOUT_SECONDS: ${REQUEST_TIMEOUT_SECONDS:-35.0}
+      UPLOAD_TIMEOUT_SECONDS: ${UPLOAD_TIMEOUT_SECONDS:-60.0}
+      STATUS_POLL_INTERVAL_SECONDS: ${STATUS_POLL_INTERVAL_SECONDS:-2.0}
+      STATUS_POLL_MAX_CHECKS: ${STATUS_POLL_MAX_CHECKS:-30}
+      DEFAULT_TOP_K: ${DEFAULT_TOP_K:-5}
+    ports:
+      - "${FRONTEND_PORT:-8501}:8501"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8501/_stcore/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
+
 volumes:
   veridoc_pgdata:
   veridoc_redisdata:

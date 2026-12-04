@@ -129,6 +129,16 @@ async def test_frontend_client_integrates_with_live_backend_endpoints(
     assert len(chat_resp.citations) == 1
     assert chat_resp.citations[0].filename == "remote_work_policy.pdf"
 
+    abstain_resp = fe_client.query_documents(
+        ChatQueryRequestModel(
+            question="What is the underwater submarine fleet maintenance budget?",
+            document_ids=[ready_doc_id],
+            top_k=5,
+        )
+    )
+    assert abstain_resp.abstained
+    assert abstain_resp.citations == []
+
     eval_runs = fe_client.list_evaluation_runs(dataset_version="v1")
     assert eval_runs.total == 1
     assert eval_runs.items[0].run_id == eval_run_id

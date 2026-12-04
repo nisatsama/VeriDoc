@@ -5,6 +5,7 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime
 
+import frontend.app as frontend_app
 import pytest
 from frontend.api_client import VeriDocAPIClient
 from frontend.exceptions import BackendConnectionError
@@ -237,40 +238,19 @@ class StubFrontendClient(VeriDocAPIClient):
         return EvaluationRunListResponseModel(items=[run], total=1, limit=20, offset=0)
 
 
-def _run_dashboard_script() -> None:
-    from frontend.pages import get_api_client
-    from frontend.pages.dashboard import render_dashboard_page
-
-    render_dashboard_page(get_api_client())
-
-
-def _run_documents_script() -> None:
-    from frontend.pages import get_api_client
-    from frontend.pages.documents import render_documents_page
-
-    render_documents_page(get_api_client())
-
-
-def _run_chat_script() -> None:
-    from frontend.pages import get_api_client
-    from frontend.pages.chat import render_chat_page
-
-    render_chat_page(get_api_client())
-
-
-def _run_evaluation_script() -> None:
-    from frontend.pages import get_api_client
-    from frontend.pages.evaluation import render_evaluation_page
-
-    render_evaluation_page(get_api_client())
+def _new_app_test(client: StubFrontendClient, *, page: str = "Dashboard") -> AppTest:
+    at = AppTest.from_file(frontend_app.__file__, default_timeout=15)
+    at.session_state["api_client"] = client
+    at.run()
+    if page != "Dashboard":
+        at.sidebar.radio(key="veridoc_nav_page").set_value(page).run()
+    return at
 
 
 @pytest.mark.unit
 def test_dashboard_page_renders_metrics_and_documents() -> None:
     """Dashboard displays connectivity metrics and document library summary."""
-    at = AppTest.from_function(_run_dashboard_script, default_timeout=15)
-    at.session_state["api_client"] = StubFrontendClient()
-    at.run()
+    at = _new_app_test(StubFrontendClient(), page="Dashboard")
 
     assert not at.exception
     assert at.title[0].value == "VeriDoc Dashboard"
@@ -283,9 +263,7 @@ def test_dashboard_page_renders_metrics_and_documents() -> None:
 @pytest.mark.unit
 def test_document_library_renders_listing_and_status_banner() -> None:
     """Document Library displays uploaded items, details metrics, and completed banner."""
-    at = AppTest.from_function(_run_documents_script)
-    at.session_state["api_client"] = StubFrontendClient()
-    at.run()
+    at = _new_app_test(StubFrontendClient(), page="Document Library")
 
     assert not at.exception
     assert at.title[0].value == "Document Library"
@@ -297,12 +275,11 @@ def test_document_library_renders_listing_and_status_banner() -> None:
 def test_chat_page_renders_verified_citations_and_handles_missing_metadata() -> None:
     """Submitting a question displays the answer, verified citation card, and quote."""
     stub = StubFrontendClient(abstained=False, missing_citation_meta=False)
-    at = AppTest.from_function(_run_chat_script)
-    at.session_state["api_client"] = stub
-    at.run()
+    at = _new_app_test(stub, page="Ask Documents")
 
-    at.text_area[0].input("How many PTO days are granted?").run()
-    at.button[0].click().run()  # form submit button
+    at.text_area(key="chat_question_input").input("How many PTO days are granted?").run()
+    submit_btn = [b for b in at.button if b.label == "Ask Question"][0]
+    submit_btn.click().run()
 
     assert not at.exception
     assert len(stub.queries_received) == 1
@@ -312,11 +289,10 @@ def test_chat_page_renders_verified_citations_and_handles_missing_metadata() -> 
 
     # Incomplete citation metadata triggers explicit warning badge rather than Verified claim
     stub_missing = StubFrontendClient(abstained=False, missing_citation_meta=True)
-    at_missing = AppTest.from_function(_run_chat_script)
-    at_missing.session_state["api_client"] = stub_missing
-    at_missing.run()
-    at_missing.text_area[0].input("Missing meta test").run()
-    at_missing.button[0].click().run()
+    at_missing = _new_app_test(stub_missing, page="Ask Documents")
+    at_missing.text_area(key="chat_question_input").input("Missing meta test").run()
+    submit_missing = [b for b in at_missing.button if b.label == "Ask Question"][0]
+    submit_missing.click().run()
     assert not at_missing.exception
     assert any("Incomplete Metadata" in w.value for w in at_missing.warning)
 
@@ -325,12 +301,11 @@ def test_chat_page_renders_verified_citations_and_handles_missing_metadata() -> 
 def test_chat_page_renders_abstention_clearly_without_error() -> None:
     """Abstention responses appear as explicit warning guidance rather than app errors."""
     stub = StubFrontendClient(abstained=True)
-    at = AppTest.from_function(_run_chat_script)
-    at.session_state["api_client"] = stub
-    at.run()
+    at = _new_app_test(stub, page="Ask Documents")
 
-    at.text_area[0].input("What is the CEO bonus formula?").run()
-    at.button[0].click().run()
+    at.text_area(key="chat_question_input").input("What is the CEO bonus formula?").run()
+    submit_btn = [b for b in at.button if b.label == "Ask Question"][0]
+    submit_btn.click().run()
 
     assert not at.exception
     assert not at.error
@@ -341,9 +316,7 @@ def test_chat_page_renders_abstention_clearly_without_error() -> None:
 @pytest.mark.unit
 def test_evaluation_dashboard_renders_metrics_and_hides_ground_truth() -> None:
     """Evaluation Dashboard displays persisted metrics cleanly with null faithfulness."""
-    at = AppTest.from_function(_run_evaluation_script)
-    at.session_state["api_client"] = StubFrontendClient()
-    at.run()
+    at = _new_app_test(StubFrontendClient(), page="Evaluation Dashboard")
 
     assert not at.exception
     assert at.title[0].value == "Evaluation Dashboard (Read-Only)"
@@ -363,9 +336,7 @@ def test_dashboard_handles_connection_failure_gracefully() -> None:
         def check_health(self) -> HealthResponseModel:
             raise BackendConnectionError("Could not connect to backend.")
 
-    at = AppTest.from_function(_run_dashboard_script, default_timeout=15)
-    at.session_state["api_client"] = OfflineStubClient()
-    at.run()
+    at = _new_app_test(OfflineStubClient(), page="Dashboard")
 
     assert not at.exception
     assert any("Unable to reach backend health check" in err.value for err in at.error)
@@ -375,12 +346,10 @@ def test_dashboard_handles_connection_failure_gracefully() -> None:
 def test_document_library_delete_requires_confirmation_and_invokes_api() -> None:
     """Document Library delete button stays disabled until confirmed and triggers API delete."""
     stub = StubFrontendClient()
-    at = AppTest.from_function(_run_documents_script, default_timeout=15)
-    at.session_state["api_client"] = stub
-    at.run()
+    at = _new_app_test(stub, page="Document Library")
 
     assert not at.exception
-    at.checkbox[0].check().run()
+    at.checkbox(key=f"confirm_delete_{stub.doc_id}").check().run()
     delete_btn = [b for b in at.button if b.label == "Delete Document"][0]
     delete_btn.click().run()
     assert not at.exception

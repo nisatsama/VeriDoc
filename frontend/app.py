@@ -13,6 +13,7 @@ from frontend.pages import get_api_client
 from frontend.pages.chat import render_chat_page
 from frontend.pages.dashboard import render_dashboard_page
 from frontend.pages.documents import render_documents_page
+from frontend.pages.evaluation import render_evaluation_page
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +48,9 @@ def _render_page(selected_page: str, client: VeriDocAPIClient) -> None:
         return
     if selected_page == "Ask Documents":
         render_chat_page(client)
+        return
+    if selected_page == "Evaluation Dashboard":
+        render_evaluation_page(client)
         return
 
     st.info(f"{selected_page} is not enabled in this build.")

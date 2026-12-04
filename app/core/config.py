@@ -76,6 +76,11 @@ class Settings(BaseSettings):
     llm_max_output_tokens: Annotated[int, Field(ge=64, le=8192)] = 1024
     llm_timeout_seconds: Annotated[float, Field(gt=0.0, le=300.0)] = 30.0
 
+    eval_default_dataset_version: str = Field(default="v1", min_length=1, max_length=32)
+    eval_stale_timeout_seconds: Annotated[int, Field(ge=5, le=86400)] = 300
+    eval_heartbeat_interval_seconds: Annotated[float, Field(gt=0.0, le=300.0)] = 60.0
+    eval_faithfulness_enabled: bool = Field(default=False)
+
     @field_validator("gemini_api_key")
     @classmethod
     def normalize_gemini_api_key(cls, value: SecretStr | None) -> SecretStr | None:

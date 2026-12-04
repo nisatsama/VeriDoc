@@ -3,7 +3,7 @@
 **AI-Powered Document Intelligence & Trustworthy Retrieval-Augmented Generation (RAG) Platform**
 
 > [!NOTE]
-> **Project Status**: Milestone 8 (Citation Verification & Evidence-Based Abstention) is complete. Implementation follows an incremental, milestone-gated roadmap tracked in [docs/PROGRESS.md](docs/PROGRESS.md).
+> **Project Status**: Milestone 9 (Evaluation Framework) is implemented; documentation and architecture track verified M0–M9 deliverables in [docs/PROGRESS.md](docs/PROGRESS.md).
 
 VeriDoc is an asynchronous, citation-enforced document intelligence platform that combines PostgreSQL full-text search, `pgvector` semantic retrieval, Reciprocal Rank Fusion (RRF), structured LLM generation, deterministic citation verification, evidence-based abstention, and automated evaluation to answer questions reliably from uploaded PDF documents.
 
@@ -70,7 +70,7 @@ Detailed architectural specifications:
 | Frontend | Streamlit |
 | Testing | `pytest` |
 | Containerization | Docker + Docker Compose |
-| Evaluation | Custom metrics + Ragas (verified against installed version) |
+| Evaluation | Versioned `evals/datasets/v1` + deterministic IR/citation/abstention/gate suite |
 
 ---
 
@@ -109,6 +109,13 @@ docker compose up --build
 - Configure `LLM_PROVIDER=gemini`, `GEMINI_API_KEY=<your-api-key>`, and `GEMINI_MODEL=gemini-2.5-flash` in `.env` (never commit `.env` or API keys).
 - `POST /api/v1/chat/query` orchestrates hybrid retrieval, untrusted-data prompt framing, Gemini structured JSON generation via `google-genai`, and `query_logs` telemetry persistence; if `GEMINI_API_KEY` is missing, the endpoint fails cleanly with `503 LLM_CONFIG_ERROR` rather than silently falling back to a mock response.
 - Automated tests use `MockLLMProvider` behind the `LLMProvider` interface so CI and local `pytest` runs require no live API key.
+
+### Evaluation Runner (Milestone 9)
+- Run reproducible offline evaluation against the verified `evals/datasets/v1/` benchmark (`mock` provider by default):
+  ```powershell
+  .\.venv\Scripts\python.exe -m app.evaluation.cli --dataset-version v1 --top-k 5 --enforce-gates
+  ```
+- Live Gemini evaluation requires explicit opt-in (`--provider gemini --confirm-live-llm`); runs persist self-contained historical snapshots in `evaluation_runs` (readable via `GET /api/v1/evaluations/results` and `GET /api/v1/evaluations/results/{run_id}`) and automatically clean up run-owned fixture documents and query logs.
 
 ---
 

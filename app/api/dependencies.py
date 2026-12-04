@@ -13,6 +13,7 @@ from app.ingestion.embeddings import EmbeddingProvider, SentenceTransformerEmbed
 from app.llm.provider import LLMProvider, build_llm_provider
 from app.repositories.chunk_repository import ChunkRepository
 from app.repositories.document_repository import DocumentRepository
+from app.repositories.evaluation_repository import EvaluationRepository
 from app.repositories.query_repository import QueryRepository
 from app.retrieval.keyword_search import PostgresLexicalSearcher
 from app.retrieval.reranker import CrossEncoderReranker, RerankerProtocol
@@ -176,3 +177,10 @@ def get_generation_service(
         citation_service=citation_service,
         sufficiency_evaluator=sufficiency_evaluator,
     )
+
+
+def get_evaluation_repository(
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> EvaluationRepository:
+    """Construct a request-scoped EvaluationRepository for read-only result queries."""
+    return EvaluationRepository(session=session)

@@ -228,42 +228,35 @@ Returns recent query logs (`limit` default `20`, max `100`).
 
 ## 5. Evaluation Endpoints (`/api/v1/evaluations`)
 
-### `POST /api/v1/evaluations/run`
-Triggers a benchmark run against the evaluation dataset.
-
-- **Request**:
-```json
-{
-  "dataset_name": "default",
-  "top_k": 5,
-  "use_reranker": false,
-  "run_llm_faithfulness": false
-}
-```
-- **Response `200 OK`**: Returns the persisted `evaluation_runs` record with computed metrics (`retrieval`, `citation`, `abstention`, `generation`, `latency`).
+> **Design Safety Note**: Evaluation execution runs primarily via CLI (`python -m app.evaluation.cli`). `POST /api/v1/evaluations/run` is intentionally **deferred** until authentication, rate limiting, and concurrency protections are added so unauthenticated HTTP callers cannot trigger unbounded LLM spend or ingestion workloads.
 
 ### `GET /api/v1/evaluations/results`
-Lists persisted evaluation runs ordered by `created_at DESC` (omitting `sample_results` to keep list payloads compact).
+Lists persisted evaluation runs ordered by `created_at DESC` (omitting `sample_results` to keep list payloads compact; supports optional `dataset_version`, `limit`, `offset`).
 
 - **Response `200 OK`**:
 ```json
 {
   "items": [
     {
-      "id": "e1f2a3b4-...",
-      "dataset_name": "default",
+      "run_id": "e1f2a3b4-...",
+      "dataset_version": "v1",
       "status": "COMPLETED",
+      "heartbeat_at": "2026-12-04T09:10:05Z",
+      "created_at": "2026-12-04T09:10:00Z",
+      "completed_at": "2026-12-04T09:10:05Z",
       "config": {},
       "metrics": {},
-      "created_at": "2026-12-02T09:10:00Z"
+      "failure_summary": null
     }
   ],
-  "total": 1
+  "total": 1,
+  "limit": 20,
+  "offset": 0
 }
 ```
 
 ### `GET /api/v1/evaluations/results/{run_id}`
-Returns full details for a single persisted evaluation run, including per-question `sample_results` (implemented in Milestone 9).
+Returns full self-contained details for a single persisted evaluation run, including per-case `sample_results` (remaining complete even after ephemeral fixture documents and eval `query_logs` are deleted). Returns `404 NOT_FOUND` if `run_id` does not exist.
 
 - **Response `200 OK`**:
 ```json

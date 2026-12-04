@@ -99,10 +99,12 @@ flowchart LR
 - **Explicit Distinction**: Deterministic citation verification proves *provenance integrity* (the passage exists and was retrieved), **not** *semantic faithfulness* (that the passage logically entails the claim). Faithfulness is measured separately by the Milestone 9 evaluation suite.
 
 ### Layer K: Evaluation Framework (`app/evaluation/`, `evals/`)
-- Reproducible dataset in `evals/` containing both answerable questions (with ground-truth document IDs, page numbers, and expected answers) and unanswerable questions (to measure abstention).
+- Immutable versioned dataset in `evals/datasets/v1/` (`documents.json`, `dataset.json`, `manifest.json` locked with SHA-256 verification) containing 4 synthetic PDF specs and 36 curated cases (24 answerable, 10 unanswerable, 2 difficult retrieval including near-duplicate distractor and cross-document numeric-unit contradiction).
+- CLI runner (`python -m app.evaluation.cli`, defaulting to prompt-only offline `MockLLMProvider`; `--provider gemini` requires explicit `--confirm-live-llm`) orchestrates fixture PDF synthesis, ingestion, independent lexical/semantic/hybrid retrieval evaluation, full M8 grounded generation, per-case committed progress with periodic background heartbeats, and `FOR UPDATE SKIP LOCKED` stale-run recovery.
 - Computes:
-  - Retrieval: `Recall@k`, `MRR@k`
-  - Citation: Citation validity rate, invalid citation count, citation coverage
-  - Abstention: Correct abstention rate, incorrect abstention rate, unsupported-answer rate
-  - Generation: Faithfulness & answer relevance (via Ragas / LLM-as-judge when configured, or clearly marked unavailable in offline/mock runs)
-  - Performance: `p50` / `p95` latency (ms), token usage.
+  - Retrieval (lexical, semantic, hybrid): `Recall@K`, fixed-slot `Precision@K`, `MRR@K`, deduplicated graded `nDCG@K` (`None` on `|A| == 0` cases)
+  - Citation: `citation_validity_rate`, `invalid_citation_rate`, `metadata_consistency_rate`, 1-credit-per-citation `citation_precision`, `citation_coverage` (`None` on zero denominators)
+  - Abstention: confusion matrix (`TP/FP/FN/TN`), `precision`, `recall`, `F1`, `false_abstention_rate`, `false_answer_rate`
+  - Generation & Faithfulness: deterministic `expected_fact_recall` (explicitly documented as lexical substring coverage, **not** semantic faithfulness) plus optional disabled-by-default `FaithfulnessEvaluatorProtocol` (`None` when disabled)
+  - Performance & Gates: `p50` / `p95` latency (ms), token usage, configurable quality gates, and baseline run comparison.
+- Read-only FastAPI inspection endpoints (`GET /api/v1/evaluations/results` and `GET /api/v1/evaluations/results/{run_id}`) serve self-contained historical reports without depending on deleted fixture UUIDs (`POST /api/v1/evaluations/run` deferred).

@@ -25,13 +25,20 @@ async def test_pgvector_extension_and_core_tables_exist(db_engine: AsyncEngine) 
                       'documents',
                       'document_chunks',
                       'ingestion_jobs',
-                      'query_logs'
+                      'query_logs',
+                      'evaluation_runs'
                   )
                 """
             )
         )
         tables = {row[0] for row in tables_res.fetchall()}
-        assert tables == {"documents", "document_chunks", "ingestion_jobs", "query_logs"}
+        assert tables == {
+            "documents",
+            "document_chunks",
+            "ingestion_jobs",
+            "query_logs",
+            "evaluation_runs",
+        }
 
         gin_res = await conn.execute(
             text(
@@ -59,6 +66,22 @@ async def test_pgvector_extension_and_core_tables_exist(db_engine: AsyncEngine) 
         assert hnsw_def is not None
         assert "USING hnsw" in hnsw_def
         assert "vector_cosine_ops" in hnsw_def
+
+        eval_idx_res = await conn.execute(
+            text(
+                """
+                SELECT indexname
+                FROM pg_indexes
+                WHERE tablename = 'evaluation_runs'
+                """
+            )
+        )
+        eval_indexes = {row[0] for row in eval_idx_res.fetchall()}
+        assert {
+            "ix_evaluation_runs_created_at_desc",
+            "ix_evaluation_runs_status_heartbeat_at",
+            "ix_evaluation_runs_dataset_version",
+        }.issubset(eval_indexes)
 
 
 @pytest.mark.integration

@@ -84,7 +84,8 @@ async def db_engine(integration_db_url: str) -> AsyncGenerator[AsyncEngine, None
         async with engine.begin() as conn:
             await conn.execute(
                 text(
-                    "TRUNCATE TABLE query_logs, ingestion_jobs, document_chunks, documents CASCADE"
+                    "TRUNCATE TABLE evaluation_runs, query_logs, ingestion_jobs, "
+                    "document_chunks, documents CASCADE"
                 )
             )
         yield engine
@@ -92,7 +93,8 @@ async def db_engine(integration_db_url: str) -> AsyncGenerator[AsyncEngine, None
         async with engine.begin() as conn:
             await conn.execute(
                 text(
-                    "TRUNCATE TABLE query_logs, ingestion_jobs, document_chunks, documents CASCADE"
+                    "TRUNCATE TABLE evaluation_runs, query_logs, ingestion_jobs, "
+                    "document_chunks, documents CASCADE"
                 )
             )
         await engine.dispose()

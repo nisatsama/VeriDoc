@@ -26,6 +26,9 @@ tests/
 │   ├── test_document_validation.py
 │   ├── test_embeddings.py
 │   ├── test_error_handling.py
+│   ├── test_evaluation_dataset.py
+│   ├── test_evaluation_metrics.py
+│   ├── test_evaluation_runner.py
 │   ├── test_health.py
 │   ├── test_ingestion_service.py
 │   ├── test_llm.py
@@ -38,6 +41,7 @@ tests/
     ├── test_async_ingestion.py
     ├── test_chat_query.py
     ├── test_documents_api.py
+    ├── test_evaluation_pipeline.py
     ├── test_hybrid_retrieval.py
     ├── test_migrations.py
     └── test_vector_storage.py

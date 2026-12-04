@@ -2,6 +2,7 @@
 
 from app.repositories.chunk_repository import ChunkRepository, ChunkSearchResult
 from app.repositories.document_repository import DocumentRepository
+from app.repositories.evaluation_repository import EvaluationRepository
 from app.repositories.ingestion_repository import (
     ClaimResult,
     ClaimStatus,
@@ -9,6 +10,7 @@ from app.repositories.ingestion_repository import (
     IngestionJobRepository,
     StaleJobTarget,
 )
+from app.repositories.query_repository import QueryRepository
 
 __all__ = [
     "ChunkRepository",
@@ -16,7 +18,9 @@ __all__ = [
     "ClaimResult",
     "ClaimStatus",
     "DocumentRepository",
+    "EvaluationRepository",
     "FailureOutcome",
     "IngestionJobRepository",
+    "QueryRepository",
     "StaleJobTarget",
 ]

@@ -169,6 +169,127 @@ _NUMERIC_UNIT_RE = re.compile(
 _STANDALONE_NUMBER_RE = re.compile(r"\b\d+(?:,\d{3})*(?:\.\d+)?\b")
 _PAGE_LOCATOR_RE = re.compile(r"\b(?:pages?|pp?\.)\s*(\d+)\b", re.IGNORECASE)
 _WORD_TOKEN_RE = re.compile(r"[a-z0-9]{3,}")
+_PAGE_HEADER_LINE_RE = re.compile(r".*\s-\sPage\s+\d+$", re.IGNORECASE)
+_SECTION_HEADING_RE = re.compile(r"^Section\s+\d+\s*:", re.IGNORECASE)
+_BULLET_SPLIT_RE = re.compile(r"\n\s*(?:[-*\u2022]|\d+[.)])\s+")
+_TIME_SCOPE_RE = re.compile(
+    r"\b(?:effective\s+(?:january|february|march|april|may|june|july|august|september|"
+    r"october|november|december)?\s*|in\s+|for\s+|during\s+|starting\s+|from\s+|"
+    r"prior\s+to\s+|before\s+|until\s+)(20\d{2})\b",
+    re.IGNORECASE,
+)
+
+_SUBJECT_BOILERPLATE: frozenset[str] = frozenset(
+    {
+        "acme",
+        "corp",
+        "page",
+        "handbook",
+        "manual",
+        "addendum",
+        "annual",
+        "annually",
+        "calendar",
+        "year",
+        "years",
+        "day",
+        "days",
+        "week",
+        "weeks",
+        "month",
+        "months",
+        "hour",
+        "hours",
+        "minute",
+        "minutes",
+        "usd",
+        "dollar",
+        "dollars",
+        "eur",
+        "percent",
+        "employee",
+        "employees",
+        "staff",
+        "require",
+        "requires",
+        "required",
+        "receive",
+        "receives",
+        "allow",
+        "allowed",
+        "provide",
+        "provides",
+        "provided",
+        "eligible",
+        "eligibility",
+        "qualify",
+        "qualified",
+        "apply",
+        "applied",
+        "application",
+        "applications",
+        "use",
+        "using",
+        "based",
+        "remain",
+        "remains",
+        "follow",
+        "following",
+        "within",
+        "across",
+        "every",
+        "all",
+        "enabled",
+        "disabled",
+        "permitted",
+        "prohibited",
+        "forbidden",
+        "ineligible",
+        "mandatory",
+        "optional",
+    }
+)
+
+_CONSERVATIVE_CONTRASTIVE_QUALIFIERS: tuple[tuple[str, str], ...] = (
+    ("domestic", "international"),
+    ("primary", "secondary"),
+    ("internal", "external"),
+)
+
+_GENERIC_TOPIC_TERMS: frozenset[str] = frozenset(
+    {
+        "leave",
+        "advance",
+        "notice",
+        "policy",
+        "policies",
+        "rule",
+        "rules",
+        "rate",
+        "rates",
+        "limit",
+        "limits",
+        "general",
+        "standard",
+        "time",
+        "work",
+        "service",
+        "benefit",
+        "benefits",
+        "program",
+        "plan",
+        "amount",
+        "maximum",
+        "minimum",
+        "period",
+        "periods",
+        "date",
+        "dates",
+        "schedule",
+        "schedules",
+        "full",
+    }
+)
 
 
 class AbstentionRule(StrEnum):
@@ -200,6 +321,101 @@ def _meaningful_tokens(text: str) -> set[str]:
         if tok not in _STOPWORDS and not tok.isdigit()
     }
     return tokens
+
+
+def _subject_tokens(text: str) -> set[str]:
+    return {tok for tok in _meaningful_tokens(text) if tok not in _SUBJECT_BOILERPLATE}
+
+
+def _extract_policy_clauses(content: str) -> list[str]:
+    """Split PDF chunk text into logical clauses while ignoring running headers and soft wraps."""
+    clauses: list[str] = []
+    for paragraph in re.split(r"\n\s*\n", content.strip()):
+        lines = [line.strip() for line in paragraph.splitlines() if line.strip()]
+        kept_lines = [
+            line
+            for line in lines
+            if not _PAGE_HEADER_LINE_RE.match(line)
+            and not (_SECTION_HEADING_RE.match(line) and not line.endswith((".", "!", "?")))
+        ]
+        if not kept_lines:
+            continue
+
+        # Split bullet items on newlines while unwrapping ordinary soft-wrapped prose lines.
+        sub_blocks = _BULLET_SPLIT_RE.split("\n".join(kept_lines))
+        for block in sub_blocks:
+            unwrapped = re.sub(r"\s+", " ", block).strip()
+            if not unwrapped:
+                continue
+            for sent in re.split(r"(?<=[.!?])\s+", unwrapped):
+                cleaned = sent.strip()
+                if cleaned:
+                    clauses.append(cleaned)
+    return clauses
+
+
+def _has_contrastive_qualifier(clause_a: str, clause_b: str) -> bool:
+    """Return True only when clauses explicitly target mutually exclusive categories."""
+    words_a = set(re.findall(r"[a-z]+", clause_a.lower()))
+    words_b = set(re.findall(r"[a-z]+", clause_b.lower()))
+    for left, right in _CONSERVATIVE_CONTRASTIVE_QUALIFIERS:
+        if (
+            left in words_a and right not in words_a and right in words_b and left not in words_b
+        ) or (
+            right in words_a and left not in words_a and left in words_b and right not in words_b
+        ):
+            return True
+    return False
+
+
+def _has_disjoint_effective_years(clause_a: str, clause_b: str) -> bool:
+    """Return True only when both clauses explicitly specify non-overlapping effective years."""
+    years_a = set(_TIME_SCOPE_RE.findall(clause_a))
+    years_b = set(_TIME_SCOPE_RE.findall(clause_b))
+    return bool(years_a and years_b and years_a.isdisjoint(years_b))
+
+
+def _clauses_share_subject(
+    clause_a: str,
+    clause_b: str,
+    *,
+    question_tokens: set[str],
+    question_subject_tokens: set[str],
+) -> bool:
+    """Check whether two policy clauses address the same subject and align with the question."""
+    subj_a = _subject_tokens(clause_a)
+    subj_b = _subject_tokens(clause_b)
+    if not subj_a or not subj_b:
+        return False
+
+    shared = subj_a & subj_b
+    min_len = min(len(subj_a), len(subj_b))
+    aligned = (
+        len(shared) >= 3
+        or (min_len <= 4 and len(shared) >= 2 and (len(shared) / min_len) >= 0.50)
+        or (len(subj_a) == 1 and len(subj_b) == 1 and subj_a == subj_b)
+    )
+    if not aligned:
+        return False
+
+    if question_subject_tokens:
+        query_overlap = shared & question_subject_tokens
+        if not query_overlap:
+            return False
+        if len(question_subject_tokens) >= 3 and len(query_overlap) < 2:
+            return False
+        if (
+            query_overlap.issubset(_GENERIC_TOPIC_TERMS)
+            and query_overlap != question_subject_tokens
+        ):
+            return False
+    elif question_tokens:
+        if not (_meaningful_tokens(clause_a) & _meaningful_tokens(clause_b) & question_tokens):
+            return False
+
+    if _has_contrastive_qualifier(clause_a, clause_b):
+        return False
+    return not _has_disjoint_effective_years(clause_a, clause_b)
 
 
 def _normalize_number_str(raw: str) -> str:
@@ -395,35 +611,51 @@ class EvidenceSufficiencyEvaluator:
             return False
 
         q_tokens = _meaningful_tokens(question)
+        q_subject_tokens = _subject_tokens(question)
+
+        parsed_clauses_by_chunk: list[list[tuple[str, dict[str, set[str]], bool, bool]]] = []
+        for chunk in retrieved_chunks:
+            chunk_clauses: list[tuple[str, dict[str, set[str]], bool, bool]] = []
+            for clause in _extract_policy_clauses(chunk.content):
+                units = _extract_numeric_unit_claims(clause)
+                lowered = clause.lower()
+                pos = bool(_POSITIVE_POLARITY_RE.search(lowered))
+                neg = bool(_NEGATIVE_POLARITY_RE.search(lowered))
+                if units or pos or neg:
+                    chunk_clauses.append((clause, units, pos, neg))
+            parsed_clauses_by_chunk.append(chunk_clauses)
+
         for idx_a in range(len(retrieved_chunks)):
             chunk_a = retrieved_chunks[idx_a]
-            tokens_a = _meaningful_tokens(chunk_a.content)
-            units_a = _extract_numeric_unit_claims(chunk_a.content)
-            pos_a = bool(_POSITIVE_POLARITY_RE.search(chunk_a.content.lower()))
-            neg_a = bool(_NEGATIVE_POLARITY_RE.search(chunk_a.content.lower()))
+            clauses_a = parsed_clauses_by_chunk[idx_a]
+            if not clauses_a:
+                continue
 
             for idx_b in range(idx_a + 1, len(retrieved_chunks)):
                 chunk_b = retrieved_chunks[idx_b]
                 if chunk_a.chunk_id == chunk_b.chunk_id:
                     continue
-
-                tokens_b = _meaningful_tokens(chunk_b.content)
-                shared_topic = tokens_a & tokens_b
-                if q_tokens and not (shared_topic & q_tokens):
-                    continue
-                if len(shared_topic) < 2:
+                clauses_b = parsed_clauses_by_chunk[idx_b]
+                if not clauses_b:
                     continue
 
-                units_b = _extract_numeric_unit_claims(chunk_b.content)
-                for unit, nums_a in units_a.items():
-                    nums_b = units_b.get(unit)
-                    if nums_b and nums_a.isdisjoint(nums_b):
-                        return True
+                for clause_a, units_a, pos_a, neg_a in clauses_a:
+                    for clause_b, units_b, pos_b, neg_b in clauses_b:
+                        if not _clauses_share_subject(
+                            clause_a,
+                            clause_b,
+                            question_tokens=q_tokens,
+                            question_subject_tokens=q_subject_tokens,
+                        ):
+                            continue
 
-                pos_b = bool(_POSITIVE_POLARITY_RE.search(chunk_b.content.lower()))
-                neg_b = bool(_NEGATIVE_POLARITY_RE.search(chunk_b.content.lower()))
-                if (pos_a and neg_b and not neg_a) or (pos_b and neg_a and not neg_b):
-                    return True
+                        for unit, nums_a in units_a.items():
+                            nums_b = units_b.get(unit)
+                            if nums_b and nums_a.isdisjoint(nums_b):
+                                return True
+
+                        if (pos_a and neg_b and not neg_a) or (pos_b and neg_a and not neg_b):
+                            return True
 
         return False
 

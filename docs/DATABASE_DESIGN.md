@@ -173,17 +173,27 @@ Records operational telemetry for Q&A requests without duplicating full chunk bo
 ---
 
 ### 3.5 `evaluation_runs`
-Stores persisted benchmark runs triggered via CLI or `POST /api/v1/evaluations/run`.
+Stores crash-safe, self-contained evaluation benchmark runs executed via `python -m app.evaluation.cli`.
 
 | Column | Type | Constraints | Notes |
 |---|---|---|---|
 | `id` | `UUID` | `PRIMARY KEY` | Evaluation run UUID |
-| `dataset_name` | `VARCHAR(255)` | `NOT NULL` | Identifier of evaluated dataset |
-| `config` | `JSONB` | `NOT NULL` | Retrieval/generation configuration snapshot |
-| `metrics` | `JSONB` | `NOT NULL` | Computed aggregate metrics |
-| `sample_results` | `JSONB` | `NOT NULL` | Per-question diagnostic breakdown |
-| `status` | `VARCHAR(20)` | `NOT NULL, CHECK (status IN ('COMPLETED','FAILED'))` | Run outcome |
+| `dataset_version` | `VARCHAR(32)` | `NOT NULL` | Version identifier (e.g. `v1`) |
+| `status` | `VARCHAR(24)` | `NOT NULL, DEFAULT 'RUNNING', CHECK (status IN ('RUNNING','COMPLETED','FAILED'))` | Crash-safe lifecycle state |
+| `heartbeat_at` | `TIMESTAMPTZ` | `NOT NULL, DEFAULT now()` | Periodic active-run heartbeat timestamp |
+| `fixture_document_ids` | `JSONB` | `NOT NULL, DEFAULT '[]'::jsonb` | Pre-registered UUIDs of fixture docs owned by this run |
+| `eval_query_log_ids` | `JSONB` | `NOT NULL, DEFAULT '[]'::jsonb` | Pre-registered UUIDs of `query_logs` owned by this run |
+| `config` | `JSONB` | `NOT NULL, DEFAULT '{}'::jsonb` | Dataset SHA-256, provider/model, top_k, and runtime snapshot |
+| `metrics` | `JSONB` | `NOT NULL, DEFAULT '{}'::jsonb` | Computed aggregate IR, citation, abstention, fact recall, and telemetry metrics |
+| `sample_results` | `JSONB` | `NOT NULL, DEFAULT '[]'::jsonb` | Incrementally committed self-contained per-case diagnostic records |
+| `failure_summary` | `TEXT` | `NULL` | Error summary on aborted or stale-reconciled runs |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL, DEFAULT now()` | UTC creation timestamp |
+| `completed_at` | `TIMESTAMPTZ` | `NULL` | UTC completion or stale-failure timestamp |
+
+**Indexes**:
+- `ix_evaluation_runs_created_at_desc`: `(created_at DESC)`
+- `ix_evaluation_runs_status_heartbeat_at`: `(status, heartbeat_at)`
+- `ix_evaluation_runs_dataset_version`: `(dataset_version)`
 
 ---
 

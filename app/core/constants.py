@@ -45,6 +45,8 @@ class ErrorCode(StrEnum):
     LLM_PROVIDER_ERROR = "LLM_PROVIDER_ERROR"
     LLM_TIMEOUT = "LLM_TIMEOUT"
     LLM_OUTPUT_INVALID = "LLM_OUTPUT_INVALID"
+    DATASET_INTEGRITY_ERROR = "DATASET_INTEGRITY_ERROR"
+    EVALUATION_RUN_ERROR = "EVALUATION_RUN_ERROR"
 
 
 PDF_MAGIC_BYTES = b"%PDF-"
@@ -98,5 +100,13 @@ class IngestionJobStatus(StrEnum):
 
     QUEUED = "QUEUED"
     PROCESSING = "PROCESSING"
+    COMPLETED = "COMPLETED"
+    FAILED = "FAILED"
+
+
+class EvaluationRunStatus(StrEnum):
+    """Lifecycle states for crash-safe evaluation runs."""
+
+    RUNNING = "RUNNING"
     COMPLETED = "COMPLETED"
     FAILED = "FAILED"

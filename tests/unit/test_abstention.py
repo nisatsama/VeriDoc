@@ -3,6 +3,7 @@
 import json
 import uuid
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -522,3 +523,414 @@ async def test_generation_service_blocks_prompt_injected_fake_citation() -> None
     assert repo.records[0].status == QueryLogStatus.INSUFFICIENT_EVIDENCE.value
     assert repo.records[0].invalid_citation_count == 1
     assert repo.records[0].citations == []
+
+
+@pytest.mark.unit
+def test_v1_unrelated_numeric_clauses_do_not_trigger_false_contradiction() -> None:
+    """All 21 investigated v1 answerable pairs and eval-013 must not falsely trigger conflict."""
+    catalog = json.loads(Path("evals/datasets/v1/documents.json").read_text(encoding="utf-8"))
+    dataset = {
+        c["case_id"]: c
+        for c in json.loads(Path("evals/datasets/v1/dataset.json").read_text(encoding="utf-8"))[
+            "cases"
+        ]
+    }
+    doc_chunks: dict[tuple[str, int], str] = {}
+    for spec in catalog["documents"]:
+        for page in spec["pages"]:
+            doc_chunks[(spec["filename"], page["page_number"])] = "\n\n".join(
+                [
+                    f"{spec['title']} - Page {page['page_number']}",
+                    page["heading"],
+                    *page["paragraphs"],
+                ]
+            )
+
+    unrelated_pairs = [
+        ("eval-001", ("acme_leave_policy.pdf", 1), ("acme_leave_policy.pdf", 3)),
+        ("eval-002", ("acme_leave_policy.pdf", 1), ("acme_leave_policy.pdf", 3)),
+        ("eval-003", ("acme_leave_policy.pdf", 1), ("acme_leave_policy.pdf", 3)),
+        ("eval-004", ("acme_leave_policy.pdf", 1), ("acme_leave_policy.pdf", 3)),
+        ("eval-005", ("acme_leave_policy.pdf", 1), ("acme_leave_policy.pdf", 3)),
+        ("eval-006", ("acme_leave_policy.pdf", 1), ("acme_leave_policy.pdf", 3)),
+        ("eval-007", ("acme_leave_policy.pdf", 3), ("acme_leave_policy.pdf", 1)),
+        ("eval-008", ("acme_security_handbook.pdf", 1), ("acme_security_handbook.pdf", 3)),
+        ("eval-009", ("acme_security_handbook.pdf", 1), ("acme_leave_policy.pdf", 3)),
+        ("eval-011", ("acme_security_handbook.pdf", 2), ("acme_security_handbook.pdf", 1)),
+        ("eval-013", ("acme_security_handbook.pdf", 2), ("acme_security_handbook.pdf", 1)),
+        ("eval-014", ("acme_security_handbook.pdf", 3), ("acme_security_handbook.pdf", 1)),
+        (
+            "eval-016",
+            ("acme_expense_reimbursement.pdf", 1),
+            ("acme_expense_reimbursement.pdf", 2),
+        ),
+        (
+            "eval-017",
+            ("acme_expense_reimbursement.pdf", 1),
+            ("acme_expense_reimbursement.pdf", 2),
+        ),
+        (
+            "eval-018",
+            ("acme_expense_reimbursement.pdf", 2),
+            ("acme_expense_reimbursement.pdf", 1),
+        ),
+        (
+            "eval-019",
+            ("acme_expense_reimbursement.pdf", 2),
+            ("acme_expense_reimbursement.pdf", 1),
+        ),
+        (
+            "eval-020",
+            ("acme_expense_reimbursement.pdf", 3),
+            ("acme_leave_amendment_2026.pdf", 2),
+        ),
+        (
+            "eval-021",
+            ("acme_expense_reimbursement.pdf", 3),
+            ("acme_expense_reimbursement.pdf", 1),
+        ),
+        (
+            "eval-022",
+            ("acme_expense_reimbursement.pdf", 3),
+            ("acme_expense_reimbursement.pdf", 1),
+        ),
+        ("eval-023", ("acme_leave_amendment_2026.pdf", 1), ("acme_leave_policy.pdf", 1)),
+        (
+            "eval-024",
+            ("acme_leave_amendment_2026.pdf", 2),
+            ("acme_expense_reimbursement.pdf", 3),
+        ),
+        ("eval-035", ("acme_leave_policy.pdf", 1), ("acme_leave_policy.pdf", 3)),
+    ]
+
+    evaluator = EvidenceSufficiencyEvaluator()
+    for case_id, (fn_a, pg_a), (fn_b, pg_b) in unrelated_pairs:
+        chunk_a = _chunk(content=doc_chunks[(fn_a, pg_a)], filename=fn_a, page_number=pg_a)
+        chunk_b = _chunk(content=doc_chunks[(fn_b, pg_b)], filename=fn_b, page_number=pg_b)
+        dummy_out = StructuredLLMOutput(
+            status=AnswerStatus.ANSWERED,
+            answer="Grounded policy answer.",
+            evidence_references=[
+                EvidenceReference(
+                    document_id=chunk_a.document_id,
+                    chunk_id=chunk_a.chunk_id,
+                    filename=chunk_a.filename,
+                    page_number=chunk_a.page_number,
+                    quoted_text=chunk_a.content.splitlines()[-1][:60],
+                )
+            ],
+            sufficiency_explanation="Grounded in retrieved text.",
+        )
+        assert not evaluator._has_unresolved_contradiction(
+            question=dataset[case_id]["question"],
+            llm_output=dummy_out,
+            retrieved_chunks=[chunk_a, chunk_b],
+        ), f"{case_id} falsely triggered unresolved contradiction."
+
+
+@pytest.mark.unit
+def test_contradiction_edge_cases_soft_wraps_decimals_qualifiers_dates_and_eval_036() -> None:
+    """Covers eval-036, soft wraps, decimals, short/unpunctuated clauses, qualifiers, dates."""
+    evaluator = EvidenceSufficiencyEvaluator()
+
+    def _run_pair(question: str, txt_a: str, txt_b: str, *, explanation: str = "Matched.") -> bool:
+        ca = _chunk(content=txt_a, filename="doc_a.pdf", page_number=1)
+        cb = _chunk(content=txt_b, filename="doc_b.pdf", page_number=2)
+        out = StructuredLLMOutput(
+            status=AnswerStatus.ANSWERED,
+            answer="Sample answer.",
+            evidence_references=[
+                EvidenceReference(
+                    document_id=ca.document_id,
+                    chunk_id=ca.chunk_id,
+                    filename=ca.filename,
+                    page_number=ca.page_number,
+                    quoted_text="Sample",
+                )
+            ],
+            sufficiency_explanation=explanation,
+        )
+        return evaluator._has_unresolved_contradiction(
+            question=question,
+            llm_output=out,
+            retrieved_chunks=[ca, cb],
+        )
+
+    # 1. eval-036 genuine conflict (undated 15 days vs Effective January 2026 25 days) -> True.
+    assert _run_pair(
+        "How many days of advance written notice are required for sabbatical leave applications?",
+        (
+            "Acme Corp Employee Leave and Time-Off Policy - Page 3\n\n"
+            "Section 3: Sabbatical Eligibility and Notice Rules\n\n"
+            "Sabbatical leave applications require 15 days advance written notice before departure "
+            "to allow project handoff planning."
+        ),
+        (
+            "Acme Corp 2026 Leave and Benefits Addendum - Page 1\n\n"
+            "Section 1: 2026 Sabbatical Notice Revision and Jury Duty\n\n"
+            "Effective January 2026, sabbatical leave applications require 25 days advance written "
+            "notice before departure to match quarterly staffing cycles."
+        ),
+    )
+
+    # 2. PDF soft-wrapped aligned numeric conflict -> True; soft-wrapped unrelated -> False.
+    assert _run_pair(
+        "How many days of advance written notice are required for sabbatical leave?",
+        "Sabbatical leave applications require 15 days\nadvance written notice before departure.",
+        "Sabbatical leave applications require\n25 days advance written notice before departure.",
+    )
+    assert not _run_pair(
+        "How many days of paid time off accrue?",
+        "Full-time salaried employees accrue 22 days\nof paid time off per calendar year.",
+        "Sabbatical leave applications require\n15 days advance written notice before departure.",
+    )
+
+    # 3. Decimals: equal normalized decimal 15.0 == 15 -> False; differing 0.67 vs 0.72 -> True.
+    assert not _run_pair(
+        "How many days is sabbatical notice?",
+        "Sabbatical leave applications require 15.0 days advance written notice.",
+        "Sabbatical leave applications require 15 days advance written notice.",
+    )
+    assert _run_pair(
+        "What is the personal vehicle mileage rate?",
+        "Personal vehicle business mileage is reimbursed at 0.67 USD per mile.",
+        "Personal vehicle business mileage is reimbursed at 0.72 USD per mile.",
+    )
+
+    # 4. Short clauses & clauses without punctuation & bullet lists -> True when aligned conflict.
+    assert _run_pair(
+        "Is VPN enabled?",
+        "VPN is enabled",
+        "VPN is disabled",
+    )
+    assert _run_pair(
+        "What is the PTO entitlement?",
+        "- Standard PTO entitlement is 15 days",
+        "- Standard PTO entitlement is 25 days",
+    )
+    assert not _run_pair(
+        "What is the standard PTO entitlement?",
+        "- Standard PTO entitlement is 22 days\n- Sabbatical advance notice is 15 days",
+        "- Standard PTO entitlement is 22 days\n- Bereavement leave grant is 7 paid business days",
+    )
+
+    # 5. Unrelated polarity in same security handbook -> False; aligned polarity -> True.
+    assert not _run_pair(
+        "Which tokens are mandatory for database console logins?",
+        "Passwordless FIDO2 tokens are mandatory for database console logins.",
+        "Unencrypted local exports of customer datasets are prohibited under zero-trust controls.",
+    )
+    assert _run_pair(
+        "Are unencrypted exports permitted?",
+        "Local unencrypted customer dataset exports are permitted for debugging.",
+        "Local unencrypted customer dataset exports are prohibited under zero-trust controls.",
+    )
+
+    # 6. Contrastive qualifiers (domestic vs international) -> False; extra modifier does NOT
+    # suppress an aligned domestic contradiction -> True.
+    assert not _run_pair(
+        "What are the daily meal limits for domestic versus international travel?",
+        "Domestic business travel meals are reimbursed up to 75 USD per day.",
+        "International travel meals are reimbursed up to 110 USD per day.",
+    )
+    assert _run_pair(
+        "What is the daily domestic business travel meal limit?",
+        "Domestic business travel meals are reimbursed up to 75 USD per day.",
+        "Domestic business travel meals are reimbursed up to 95 USD per day with corporate card.",
+    )
+
+    # 7. Disjoint explicit effective years (2025 vs 2026) -> False; same year -> True.
+    assert not _run_pair(
+        "How many days of paid annual leave do full-time employees receive?",
+        "In 2025, full-time employees receive 15 days of paid annual leave.",
+        "Effective January 2026, full-time employees receive 25 days of paid annual leave.",
+    )
+    assert _run_pair(
+        "How many days of paid annual leave do full-time employees receive in 2026?",
+        "In 2026, full-time employees receive 15 days of paid annual leave.",
+        "Effective January 2026, full-time employees receive 25 days of paid annual leave.",
+    )
+
+    # 8. Existing LLM explanation conflict-marker fallback preserved -> True even for 1 chunk.
+    single_chunk = _chunk(content="Employees receive 22 days of paid time off.")
+    assert evaluator._has_unresolved_contradiction(
+        question="How many days of paid time off do employees receive?",
+        llm_output=StructuredLLMOutput(
+            status=AnswerStatus.ANSWERED,
+            answer="Employees receive 22 days.",
+            evidence_references=[
+                EvidenceReference(
+                    document_id=single_chunk.document_id,
+                    chunk_id=single_chunk.chunk_id,
+                    filename=single_chunk.filename,
+                    page_number=single_chunk.page_number,
+                    quoted_text="22 days",
+                )
+            ],
+            sufficiency_explanation="Found conflicting statements inside retrieved text.",
+        ),
+        retrieved_chunks=[single_chunk],
+    )
+
+
+@pytest.mark.unit
+def test_evaluate_ignores_background_sabbatical_conflicts_for_unrelated_questions() -> None:
+    """Public evaluate() answers eval-017 and eval-023 while still blocking eval-036."""
+    evaluator = EvidenceSufficiencyEvaluator()
+
+    hotel_chunk = _chunk(
+        content=(
+            "Acme Corp Travel and Expense Reimbursement Policy - Page 1\n\n"
+            "Section 1: Travel Meals and Hotel Lodging\n\n"
+            "Hotel lodging expenses up to a 280 USD nightly rate require no advance "
+            "vice-president pre-approval in Tier-A metropolitan cities."
+        ),
+        filename="acme_expense_reimbursement.pdf",
+        page_number=1,
+    )
+    jury_and_2026_sabbatical = _chunk(
+        content=(
+            "Acme Corp 2026 Leave and Benefits Addendum - Page 1\n\n"
+            "Section 1: 2026 Sabbatical Notice Revision and Jury Duty\n\n"
+            "Effective January 2026, sabbatical leave applications require 25 days advance "
+            "written notice before departure to match quarterly staffing cycles.\n\n"
+            "Employee jury duty leave remains fully compensated for up to 20 business days "
+            "when accompanied by official court summons documentation."
+        ),
+        filename="acme_leave_amendment_2026.pdf",
+        page_number=1,
+    )
+    sabbatical_2025_chunk = _chunk(
+        content=(
+            "Acme Corp Employee Leave and Time-Off Policy - Page 3\n\n"
+            "Section 3: Sabbatical Eligibility and Notice Rules\n\n"
+            "Sabbatical leave applications require 15 days advance written notice before "
+            "departure to allow project handoff planning."
+        ),
+        filename="acme_leave_policy.pdf",
+        page_number=3,
+    )
+
+    # eval-017: question uses "advance" ("advance pre-approval"); background chunks contain
+    # conflicting sabbatical "advance written notice" -> public evaluate() must NOT abstain.
+    hotel_out = StructuredLLMOutput(
+        status=AnswerStatus.ANSWERED,
+        answer="Hotel lodging up to 280 USD nightly requires no advance pre-approval.",
+        evidence_references=[
+            EvidenceReference(
+                document_id=hotel_chunk.document_id,
+                chunk_id=hotel_chunk.chunk_id,
+                filename=hotel_chunk.filename,
+                page_number=hotel_chunk.page_number,
+                quoted_text="Hotel lodging expenses up to a 280 USD nightly rate",
+            )
+        ],
+        sufficiency_explanation="Grounded in expense reimbursement policy.",
+    )
+    eval_017_decision = evaluator.evaluate(
+        question=(
+            "What nightly hotel lodging rate requires no advance pre-approval in "
+            "Tier-A metropolitan cities?"
+        ),
+        retrieved_chunks=[hotel_chunk, sabbatical_2025_chunk, jury_and_2026_sabbatical],
+        llm_output=hotel_out,
+        verification_report=_verified_report(
+            hotel_chunk, "Hotel lodging expenses up to a 280 USD nightly rate"
+        ),
+    )
+    assert eval_017_decision.abstained is False
+    assert eval_017_decision.status == AnswerStatus.ANSWERED
+
+    # eval-023: question asks about "jury duty leave"; rank 1 and rank 3 share conflicting
+    # sabbatical notice sharing generic word "leave" -> public evaluate() must NOT abstain.
+    jury_out = StructuredLLMOutput(
+        status=AnswerStatus.ANSWERED,
+        answer="Employee jury duty leave remains fully compensated for up to 20 business days.",
+        evidence_references=[
+            EvidenceReference(
+                document_id=jury_and_2026_sabbatical.document_id,
+                chunk_id=jury_and_2026_sabbatical.chunk_id,
+                filename=jury_and_2026_sabbatical.filename,
+                page_number=jury_and_2026_sabbatical.page_number,
+                quoted_text=(
+                    "Employee jury duty leave remains fully compensated for up to 20 business days"
+                ),
+            )
+        ],
+        sufficiency_explanation="Grounded in 2026 leave addendum.",
+    )
+    eval_023_decision = evaluator.evaluate(
+        question="For up to how many business days is employee jury duty leave fully compensated?",
+        retrieved_chunks=[jury_and_2026_sabbatical, sabbatical_2025_chunk],
+        llm_output=jury_out,
+        verification_report=_verified_report(
+            jury_and_2026_sabbatical,
+            "Employee jury duty leave remains fully compensated for up to 20 business days",
+        ),
+    )
+    assert eval_023_decision.abstained is False
+    assert eval_023_decision.status == AnswerStatus.ANSWERED
+
+    # Generic overlap ("leave", "policy", "days") on specific "bereavement" question must NOT
+    # trigger background contradiction via public evaluate().
+    bereavement_chunk = _chunk(
+        content=(
+            "Employees receive 7 paid business days of bereavement leave under standard policy."
+        ),
+        filename="bereavement.pdf",
+        page_number=2,
+    )
+    bereavement_out = StructuredLLMOutput(
+        status=AnswerStatus.ANSWERED,
+        answer="Employees receive 7 paid business days of bereavement leave.",
+        evidence_references=[
+            EvidenceReference(
+                document_id=bereavement_chunk.document_id,
+                chunk_id=bereavement_chunk.chunk_id,
+                filename=bereavement_chunk.filename,
+                page_number=bereavement_chunk.page_number,
+                quoted_text="7 paid business days of bereavement leave",
+            )
+        ],
+        sufficiency_explanation="Grounded in bereavement policy.",
+    )
+    generic_overlap_decision = evaluator.evaluate(
+        question="What is the bereavement leave policy duration in days?",
+        retrieved_chunks=[bereavement_chunk, jury_and_2026_sabbatical, sabbatical_2025_chunk],
+        llm_output=bereavement_out,
+        verification_report=_verified_report(
+            bereavement_chunk, "7 paid business days of bereavement leave"
+        ),
+    )
+    assert generic_overlap_decision.abstained is False
+
+    # eval-036: genuine sabbatical notice conflict (15 vs 25 days) MUST still abstain.
+    sabbatical_out = StructuredLLMOutput(
+        status=AnswerStatus.ANSWERED,
+        answer="Sabbatical leave applications require 15 days advance written notice.",
+        evidence_references=[
+            EvidenceReference(
+                document_id=sabbatical_2025_chunk.document_id,
+                chunk_id=sabbatical_2025_chunk.chunk_id,
+                filename=sabbatical_2025_chunk.filename,
+                page_number=sabbatical_2025_chunk.page_number,
+                quoted_text="Sabbatical leave applications require 15 days advance written notice",
+            )
+        ],
+        sufficiency_explanation="Grounded in leave policy.",
+    )
+    eval_036_decision = evaluator.evaluate(
+        question=(
+            "How many days of advance written notice are required for sabbatical "
+            "leave applications?"
+        ),
+        retrieved_chunks=[sabbatical_2025_chunk, jury_and_2026_sabbatical],
+        llm_output=sabbatical_out,
+        verification_report=_verified_report(
+            sabbatical_2025_chunk,
+            "Sabbatical leave applications require 15 days advance written notice",
+        ),
+    )
+    assert eval_036_decision.abstained is True
+    assert eval_036_decision.status == AnswerStatus.INSUFFICIENT_EVIDENCE
+    assert AbstentionRule.UNRESOLVED_CONTRADICTION in eval_036_decision.triggered_rules

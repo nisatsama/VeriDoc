@@ -533,3 +533,112 @@ async def test_chat_query_superficial_lexical_match_and_beyond_evidence_abstenti
         assert weak_log.status == QueryLogStatus.INSUFFICIENT_EVIDENCE.value
         assert weak_log.abstained is True
         assert weak_log.citations == []
+
+
+@pytest.mark.integration
+async def test_chat_query_clause_scoped_contradiction_and_unrelated_clauses(
+    db_engine: AsyncEngine,
+    integration_app: FastAPI,
+    integration_client: TestClient,
+) -> None:
+    """Unrelated multi-clause leave chunks answer cleanly while aligned conflicts abstain."""
+    factory = async_sessionmaker(bind=db_engine, class_=AsyncSession, expire_on_commit=False)
+    async with factory() as session:
+        doc_pto, chunk_pto = await _seed_document_with_chunk(
+            session,
+            filename="acme_leave_policy_p1.pdf",
+            status=DocumentStatus.COMPLETED,
+            content=(
+                "Acme Corp Employee Leave and Time-Off Policy - Page 1\n\n"
+                "Section 1: Annual Paid Time Off\n\n"
+                "Full-time salaried employees accrue 22 days of paid time off per calendar year."
+            ),
+            page_number=1,
+            vec_index=0,
+        )
+        await _seed_document_with_chunk(
+            session,
+            filename="acme_leave_policy_p3.pdf",
+            status=DocumentStatus.COMPLETED,
+            content=(
+                "Acme Corp Employee Leave and Time-Off Policy - Page 3\n\n"
+                "Section 3: Sabbatical Eligibility and Notice Rules\n\n"
+                "Sabbatical leave applications require 15 days advance written notice before "
+                "departure to allow project handoff planning."
+            ),
+            page_number=3,
+            vec_index=0,
+        )
+
+    assert chunk_pto is not None
+    integration_app.dependency_overrides[get_embedder] = lambda: _ChatTestEmbedder()
+
+    # 1. Both leave chunks share header/domain words & disjoint day counts (22 vs 15),
+    # yet govern unrelated benefits -> ANSWERED cleanly.
+    pto_json = json.dumps(
+        {
+            "status": "ANSWERED",
+            "answer": (
+                "Full-time salaried employees accrue 22 days of paid time off per calendar year."
+            ),
+            "evidence_references": [
+                {
+                    "document_id": str(doc_pto),
+                    "chunk_id": str(chunk_pto),
+                    "filename": "acme_leave_policy_p1.pdf",
+                    "page_number": 1,
+                    "quoted_text": "22 days of paid time off per calendar year",
+                }
+            ],
+            "sufficiency_explanation": "Supported by acme_leave_policy_p1.pdf.",
+        }
+    )
+    integration_app.dependency_overrides[get_llm_provider] = lambda: MockLLMProvider(
+        responses=[pto_json]
+    )
+    pto_resp = integration_client.post(
+        "/api/v1/chat/query",
+        json={
+            "question": "How many days of paid time off do full-time employees accrue?",
+            "top_k": 5,
+        },
+    )
+    assert pto_resp.status_code == 200
+    pto_body = pto_resp.json()
+    assert pto_body["status"] == AnswerStatus.ANSWERED.value
+    assert pto_body["abstained"] is False
+    assert len(pto_body["citations"]) == 1
+
+    # 2. Add conflicting 2026 addendum for sabbatical notice (25 vs 15 days) -> abstain.
+    async with factory() as session:
+        await _seed_document_with_chunk(
+            session,
+            filename="acme_leave_amendment_2026.pdf",
+            status=DocumentStatus.COMPLETED,
+            content=(
+                "Acme Corp 2026 Leave and Benefits Addendum - Page 1\n\n"
+                "Section 1: 2026 Sabbatical Notice Revision\n\n"
+                "Effective January 2026, sabbatical leave applications require 25 days advance "
+                "written notice before departure to match quarterly staffing cycles."
+            ),
+            page_number=1,
+            vec_index=0,
+        )
+
+    integration_app.dependency_overrides[get_llm_provider] = lambda: MockLLMProvider()
+    sab_resp = integration_client.post(
+        "/api/v1/chat/query",
+        json={
+            "question": (
+                "How many days of advance written notice are required for sabbatical "
+                "leave applications?"
+            ),
+            "top_k": 5,
+        },
+    )
+    assert sab_resp.status_code == 200
+    sab_body = sab_resp.json()
+    assert sab_body["status"] == AnswerStatus.INSUFFICIENT_EVIDENCE.value
+    assert sab_body["abstained"] is True
+    assert "contradictory" in sab_body["abstention_reason"].lower()
+    assert sab_body["citations"] == []

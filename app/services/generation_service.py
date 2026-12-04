@@ -76,6 +76,7 @@ class GenerationService:
         request: ChatQueryRequest,
         *,
         request_id: str | None = None,
+        query_log_id: uuid.UUID | None = None,
     ) -> ChatQueryResponse:
         """Retrieve evidence, generate answer, verify citations, evaluate sufficiency, and log."""
         started = time.perf_counter()
@@ -119,6 +120,7 @@ class GenerationService:
                 model=self._llm_provider.model_name,
             )
             query_log = await self._persist_query_log(
+                query_log_id=query_log_id,
                 request_id=resolved_request_id,
                 question=request.question,
                 document_ids=scoped_doc_ids,
@@ -183,6 +185,7 @@ class GenerationService:
         except VeriDocError as exc:
             latency_ms = max(0, int((time.perf_counter() - started) * 1000))
             await self._record_failed_query_log_safely(
+                query_log_id=query_log_id,
                 request_id=resolved_request_id,
                 question=request.question,
                 document_ids=scoped_doc_ids,
@@ -240,6 +243,7 @@ class GenerationService:
 
         latency_ms = max(0, int((time.perf_counter() - started) * 1000))
         query_log = await self._persist_query_log(
+            query_log_id=query_log_id,
             request_id=resolved_request_id,
             question=request.question,
             document_ids=scoped_doc_ids,
@@ -297,6 +301,7 @@ class GenerationService:
     async def _persist_query_log(
         self,
         *,
+        query_log_id: uuid.UUID | None = None,
         request_id: str,
         question: str,
         document_ids: list[str],
@@ -314,6 +319,7 @@ class GenerationService:
     ) -> QueryLog:
         """Persist a QueryLog row and roll back cleanly if persistence fails."""
         record = QueryLog(
+            id=query_log_id or uuid.uuid4(),
             request_id=request_id,
             question=question,
             document_ids=document_ids,
@@ -347,6 +353,7 @@ class GenerationService:
     async def _record_failed_query_log_safely(
         self,
         *,
+        query_log_id: uuid.UUID | None = None,
         request_id: str,
         question: str,
         document_ids: list[str],
@@ -371,6 +378,7 @@ class GenerationService:
         )
         try:
             await self._persist_query_log(
+                query_log_id=query_log_id,
                 request_id=request_id,
                 question=question,
                 document_ids=document_ids,

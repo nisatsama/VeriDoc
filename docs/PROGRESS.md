@@ -1,17 +1,47 @@
 # Progress Log — VeriDoc
 
 ## Current Status
-- **Active Phase**: Milestone 8 Complete (Awaiting Approval for Milestone 9)
+- **Active Phase**: Milestone 9 Complete (Pending Commit & Approval for Milestone 10)
 - **Branch**: `main`
-- **Implemented Code**: Foundation package (`app/`), Alembic migrations (`0001`, `0002` HNSW, `0003` `query_logs`), SQLAlchemy ORM models, Document Management API (`/api/v1/documents`), PyMuPDF parser, structure-aware chunker, `BAAI/bge-small-en-v1.5` embedder, repositories (`DocumentRepository`, `ChunkRepository`, `IngestionJobRepository`, `QueryRepository`), `IngestionPipeline`, `IngestionService`, Redis/ARQ worker (`app/workers/`), hybrid retrieval (`app/retrieval/` + `RetrievalService`), grounded LLM layer (`app/llm/`, `GenerationService`, `POST /api/v1/chat/query`), deterministic citation verification (`CitationService`), evidence sufficiency & abstention (`EvidenceSufficiencyEvaluator`), and unit + integration tests (`tests/`).
+- **Implemented Code**: Foundation package (`app/`), Alembic migrations (`0001`, `0002` HNSW, `0003` `query_logs`, `0004` `evaluation_runs`), SQLAlchemy ORM models, Document Management API (`/api/v1/documents`), PyMuPDF parser, structure-aware chunker, `BAAI/bge-small-en-v1.5` embedder, repositories (`DocumentRepository`, `ChunkRepository`, `IngestionJobRepository`, `QueryRepository`, `EvaluationRepository`), `IngestionPipeline`, `IngestionService`, Redis/ARQ worker (`app/workers/`), hybrid retrieval (`app/retrieval/` + `RetrievalService`), grounded LLM layer (`app/llm/`, `GenerationService`, `POST /api/v1/chat/query`), deterministic citation verification (`CitationService`), evidence sufficiency & abstention (`EvidenceSufficiencyEvaluator`), reproducible evaluation framework (`app/evaluation/`, `evals/datasets/v1/`, `EvaluationService`, CLI runner, read-only `/api/v1/evaluations/results` endpoints), and unit + integration tests (`tests/`).
 
 ---
 
 ## Milestone History
 
+### Milestone 9 — Evaluation Framework
+- **Status**: Completed (Pending Commit & Approval for Milestone 10)
+- **Date**: 2026-12-04
+- **Summary**:
+  - Added versioned synthetic evaluation dataset `v1` (`evals/datasets/v1/manifest.json`, `evals/datasets/v1/documents.json`, `evals/datasets/v1/dataset.json`) comprising 4 synthetic policy/engineering documents and 36 labeled cases (answerable, unanswerable, contradiction, and edge categories) with SHA-256 integrity hashing and stable `doc_key`/`anchor_id` ground truth.
+  - Implemented deterministic metric calculators and quality-gate evaluation (`app/evaluation/metrics.py`, `app/evaluation/gates.py`) covering retrieval (`Recall@K`, `Precision@K`, `MRR@K`, `NDCG@K` for hybrid, semantic, and lexical channels), citation provenance (`citation_validity_rate`, `invalid_citation_rate`, `metadata_consistency_rate`, `citation_precision`, `citation_coverage`), abstention (`precision`, `recall`, `f1`, `false_abstention_rate`, `false_answer_rate`), `expected_fact_recall`, and operational latency/token metrics (`mean_latency_ms`, `p50_latency_ms`, `p95_latency_ms`).
+  - Added Alembic migration `0004_add_evaluation_runs_table` (`migrations/versions/0004_add_evaluation_runs_table.py`), `EvaluationRun` ORM model (`app/db/models/evaluation_run.py`), and `EvaluationRepository` (`app/repositories/evaluation_repository.py`) with active-run concurrency guards, `heartbeat_at` tracking, stale-run recovery (`mark_stale_runs_failed`), incremental committed per-case persistence, structured `failure_summary`, and self-contained historical `sample_results` independent of deleted fixture UUIDs.
+  - Implemented `EvaluationRunner` (`app/evaluation/evaluator.py`), `EvaluationService` (`app/services/evaluation_service.py`), deterministic dataset mock adapter (`app/evaluation/mock_adapter.py`), CLI execution entry point (`python -m app.evaluation.cli` in `app/evaluation/cli.py`), and run-scoped cleanup of temporary evaluation `documents`, stored PDFs, and `query_logs`.
+  - Exposed read-only evaluation endpoints (`GET /api/v1/evaluations/results`, `GET /api/v1/evaluations/results/{run_id}` in `app/api/v1/evaluations.py` and `app/schemas/evaluation.py`); deferred any `POST` evaluation execution endpoint pending API authentication and rate limiting, keeping the CLI as the sole execution interface.
+  - Refined `EvidenceSufficiencyEvaluator._has_unresolved_contradiction` in `app/services/abstention_service.py` to compare numeric and modal-polarity claims at aligned clause scope with subject-overlap filtering (eliminating false abstentions on unrelated clauses sharing domain vocabulary while preserving aligned contradiction detection), and expanded regression unit and integration coverage.
+  - Added evaluation unit tests (`tests/unit/test_evaluation_dataset.py`, `tests/unit/test_evaluation_metrics.py`, `tests/unit/test_evaluation_runner.py`, expanded `tests/unit/test_abstention.py`) and integration tests (`tests/integration/test_evaluation_pipeline.py`, updated `tests/integration/test_chat_query.py`, `tests/integration/test_migrations.py`).
+- **Benchmark & Checks Run**:
+  - **CLI Benchmark (`v1`, Run ID `5e130cb7-1bdb-4478-bf77-90738936f80f`)**: `docker compose exec -T api python -m app.evaluation.cli --dataset-version v1 --top-k 5 --enforce-gates` (with `provider=mock`, `model=mock-eval-v1`, `embedding_model=BAAI/bge-small-en-v1.5`, `use_reranker=false`, `faithfulness_enabled=false`):
+    - Completed `36/36` cases (`0` failed); all 8 quality gates passed (CLI exit `0`).
+    - Abstention: `false_abstention_rate=0.0` (`0%`, `fp=0, tn=25`), `false_answer_rate=0.0` (`0%`, `fn=0, tp=11`), `precision=1.0`, `recall=1.0`, `f1=1.0`.
+    - Citations & facts: `citation_validity_rate=1.0` (`28/28` verified, `0` invalid), `metadata_consistency_rate=1.0`, `expected_fact_recall=1.0`.
+    - Hybrid retrieval (`top_k=5`, `eligible_cases=26`): `recall_at_k=1.0`, `mrr_at_k=1.0`, `ndcg_at_k=0.998613`, `precision_at_k=0.215385`.
+    - Operational telemetry: `mean_latency_ms=202.75`, `p50_latency_ms=175.5`, `p95_latency_ms=315.75`, `total_tokens=5940`.
+    - Semantic faithfulness: **`faithfulness_score=null`** (optional LLM/semantic faithfulness evaluation is disabled by default; semantic faithfulness was not measured).
+  - **Automated Tests (verified in an isolated Linux container matching declared dependencies, as Windows host `.venv` lacks `msvcp140.dll` for PyMuPDF)**:
+    - `pytest tests/unit`: `100 passed`, `0 failed`, `0 skipped`.
+    - `pytest tests/integration`: `26 passed`, `0 failed`, `0 skipped` (against live PostgreSQL/`pgvector` and Redis).
+    - Full `pytest` combined suite: `126 passed`, `0 failed`, `0 skipped`.
+  - **Lint & Formatting**:
+    - `ruff check app tests migrations` and `ruff format --check app tests migrations`: passed cleanly (`108` files formatted).
+- **Known Limitations / Notes**:
+  - Run `5e130cb7-1bdb-4478-bf77-90738936f80f` measures behavior on the 4-document, 36-case synthetic `v1` corpus using the deterministic `mock` LLM adapter (`mock-eval-v1`). These synthetic benchmark results validate retrieval/verification/abstention pipeline wiring and regression baselines, and **do not** constitute production guarantees on unseen real-world PDFs or live LLM providers.
+  - `faithfulness_score` remains `null` because semantic LLM faithfulness scoring is disabled by default and was not measured.
+
 ### Milestone 8 — Citation Verification & Evidence-Based Abstention
-- **Status**: Completed (Awaiting Approval for Milestone 9)
+- **Status**: Completed (Pushed to `origin/main`; clause-scoped contradiction refinement verified in Milestone 9)
 - **Date**: 2026-12-03
+- **Commit**: `9b1fa9eaa52042286335be095cd3c384f635d3b7` (`9b1fa9e`) and `62341a76abb1c7430b3a453f754b5f5ea592e3ab` (`62341a7`)
 - **Summary**:
   - Added `CitationVerificationStatus` (`VALID`, `INVALID`, `NOT_RETRIEVED`, `METADATA_MISMATCH`, `QUOTE_MISMATCH`) in `app/core/constants.py` and authoritative persisted chunk+document lookup (`ChunkRepository.get_chunks_with_documents_by_ids` / `PersistedChunkRecord`) in `app/repositories/chunk_repository.py`.
   - Extended `EvidenceReference` (`filename`, `page_number`), grounded prompt instructions (`app/llm/prompts.py`), and `MockLLMProvider` (`app/llm/providers/mock.py`) to include complete citation metadata while keeping strict Pydantic validation (`app/llm/output_parser.py`).
@@ -179,9 +209,6 @@
 ---
 
 ## Remaining Milestones
-- Milestone 7: LLM Generation
-- Milestone 8: Citation Verification and Abstention
-- Milestone 9: Evaluation Framework
 - Milestone 10: Streamlit Frontend
 - Milestone 11: Integration, Security and Reliability
 - Milestone 12: Deployment and Final Documentation

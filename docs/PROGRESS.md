@@ -1,16 +1,38 @@
 # Progress Log — VeriDoc
 
 ## Current Status
-- **Active Phase**: Milestone 9 Complete (Pending Commit & Approval for Milestone 10)
+- **Active Phase**: Milestone 10 Complete (Pending Approval for Milestone 11)
 - **Branch**: `main`
-- **Implemented Code**: Foundation package (`app/`), Alembic migrations (`0001`, `0002` HNSW, `0003` `query_logs`, `0004` `evaluation_runs`), SQLAlchemy ORM models, Document Management API (`/api/v1/documents`), PyMuPDF parser, structure-aware chunker, `BAAI/bge-small-en-v1.5` embedder, repositories (`DocumentRepository`, `ChunkRepository`, `IngestionJobRepository`, `QueryRepository`, `EvaluationRepository`), `IngestionPipeline`, `IngestionService`, Redis/ARQ worker (`app/workers/`), hybrid retrieval (`app/retrieval/` + `RetrievalService`), grounded LLM layer (`app/llm/`, `GenerationService`, `POST /api/v1/chat/query`), deterministic citation verification (`CitationService`), evidence sufficiency & abstention (`EvidenceSufficiencyEvaluator`), reproducible evaluation framework (`app/evaluation/`, `evals/datasets/v1/`, `EvaluationService`, CLI runner, read-only `/api/v1/evaluations/results` endpoints), and unit + integration tests (`tests/`).
+- **Implemented Code**: Foundation package (`app/`), Alembic migrations (`0001`, `0002` HNSW, `0003` `query_logs`, `0004` `evaluation_runs`), SQLAlchemy ORM models, Document Management API (`/api/v1/documents`), PyMuPDF parser, structure-aware chunker, `BAAI/bge-small-en-v1.5` embedder, repositories (`DocumentRepository`, `ChunkRepository`, `IngestionJobRepository`, `QueryRepository`, `EvaluationRepository`), `IngestionPipeline`, `IngestionService`, Redis/ARQ worker (`app/workers/`), hybrid retrieval (`app/retrieval/` + `RetrievalService`), grounded LLM layer (`app/llm/`, `GenerationService`, `POST /api/v1/chat/query`), deterministic citation verification (`CitationService`), evidence sufficiency & abstention (`EvidenceSufficiencyEvaluator`), reproducible evaluation framework (`app/evaluation/`, `evals/datasets/v1/`, `EvaluationService`, CLI runner, read-only `/api/v1/evaluations/results` endpoints), decoupled Streamlit frontend (`frontend/` + `veridoc-frontend` Docker service), and unit + integration tests (`tests/`).
 
 ---
 
 ## Milestone History
 
+### Milestone 10 — Streamlit Frontend
+- **Status**: Completed (Awaiting Approval for Milestone 11)
+- **Date**: 2026-12-05
+- **Summary**:
+  - Created decoupled `frontend/` Python package with `FrontendSettings` (`frontend/config.py`), typed exception hierarchy (`frontend/exceptions.py`), Pydantic v2 client DTOs (`frontend/models.py`), display/metric formatting (`frontend/formatting.py`), client-side PDF validation (`frontend/validation.py`), and `httpx`-backed `VeriDocAPIClient` (`frontend/api_client.py`) consuming strictly existing FastAPI endpoints.
+  - Built Streamlit application entry point (`frontend/app.py`) with sidebar navigation and live connectivity readout across four screens:
+    - **Dashboard** (`frontend/pages/dashboard.py`): `/health` readiness (`API`, `PostgreSQL / pgvector`, `Redis`), backend-derived document counts, and recent documents table.
+    - **Document Library** (`frontend/pages/documents.py` + `frontend/components/status_badge.py`): PDF validation & upload (`202 QUEUED`), listing + status filtering, detailed metadata and job error inspection, bounded status polling (`poll_document_until_terminal`, halting on `COMPLETED`/`FAILED`), and confirmation-gated deletion.
+    - **Ask Documents** (`frontend/pages/chat.py` + `frontend/components/citation_panel.py`): scope selection (`Selected document(s)` or `All completed documents`), `top_k`/reranker options, session-scoped chat history, verified citation cards (`filename`, `page_number`, `quoted_text`, `document_id`, `chunk_id`, missing-metadata warning guard, `invalid_citation_count` notice), supporting retrieved evidence chunks, and explicit abstention banners (never presented as application errors or retried blindly).
+    - **Evaluation Dashboard (Read-Only)** (`frontend/pages/evaluation.py`): reads `GET /api/v1/evaluations/results` summaries (`status`, `dataset_version`, case counts, retrieval/citation/abstention/latency metrics, explicit `"Not measured"` for `faithfulness_score=null`) without execution triggers or ground-truth exposure.
+  - Added dedicated lightweight `frontend/Dockerfile`, integrated `veridoc-frontend` into `docker-compose.yml` (internal Docker DNS `BACKEND_BASE_URL=http://api:8000`, exposed `${FRONTEND_PORT:-8501}:8501`, `/_stcore/health` check), updated `.env.example` and `[project.optional-dependencies] frontend` in `pyproject.toml`.
+  - Added comprehensive frontend tests: API client/validation/polling unit tests (`tests/unit/test_frontend_api_client.py`), Streamlit `AppTest` workflow tests covering `frontend/app.py` (`tests/unit/test_frontend_workflows.py`), and live FastAPI + PostgreSQL/`pgvector` client integration tests (`tests/integration/test_frontend_integration.py`).
+- **Tests & E2E Checks Run**:
+  - Full combined `pytest` in isolated container (`python:3.12` + `.[dev,frontend]`): **`140 passed`**, `0 failed`, `0 skipped` (`113` unit tests including `13` frontend unit/AppTest tests + `27` live PostgreSQL/pgvector/Redis integration tests including `test_frontend_integration.py` using `MockLLMProvider`).
+  - `ruff check app frontend tests migrations` and `ruff format --check app frontend tests migrations`: passed cleanly (`127` files formatted).
+  - Live Docker stack verification: `veridoc-api`, `veridoc-worker`, `veridoc-postgres`, `veridoc-redis`, and `veridoc-frontend` all healthy; `http://localhost:8501/` and `/_stcore/health` returned `200`; live container-to-container E2E workflow (`veridoc-frontend` → `http://api:8000`) verified `/health`, synthetic PDF upload (`QUEUED`), async ARQ ingestion to `COMPLETED` (`1` page), clean `503 LLM_CONFIG_ERROR` handling, M9 run `5e130cb7-1bdb-4478-bf77-90738936f80f` retrieval, deletion cleanup (`0` remaining docs), and live `AppTest` rendering across all 4 UI screens.
+- **Known Limitations / Notes**:
+  - `GET /api/v1/chat/history` is not implemented in the backend (`app/api/v1/chat.py`), so Q&A history in **Ask Documents** is browser-session-scoped (`st.session_state`) and does not persist across page reloads.
+  - Authentication/RBAC remains deferred; no frontend-only auth was added.
+  - Quality-gate check details (`quality_gates`) are displayed when present in persisted run metrics; CLI `--enforce-gates` results that were not embedded inside `metrics` show an informational notice rather than duplicating backend gate logic on the frontend.
+  - Interactive Chrome DevTools click-through was unavailable (`DevToolsActivePort` not active on host), and live Gemini Q&A answer + live citation display against Compose `veridoc-api` requires setting `GEMINI_API_KEY` (unset on host, returning `503 LLM_CONFIG_ERROR`); citation/abstention UI and backend integration were verified via `AppTest` and `test_frontend_integration.py` with `MockLLMProvider`.
+
 ### Milestone 9 — Evaluation Framework
-- **Status**: Completed (Pending Commit & Approval for Milestone 10)
+- **Status**: Completed (Pushed to `origin/main` in `4317cf2`)
 - **Date**: 2026-12-04
 - **Summary**:
   - Added versioned synthetic evaluation dataset `v1` (`evals/datasets/v1/manifest.json`, `evals/datasets/v1/documents.json`, `evals/datasets/v1/dataset.json`) comprising 4 synthetic policy/engineering documents and 36 labeled cases (answerable, unanswerable, contradiction, and edge categories) with SHA-256 integrity hashing and stable `doc_key`/`anchor_id` ground truth.
@@ -209,6 +231,5 @@
 ---
 
 ## Remaining Milestones
-- Milestone 10: Streamlit Frontend
 - Milestone 11: Integration, Security and Reliability
 - Milestone 12: Deployment and Final Documentation

@@ -3,7 +3,7 @@
 **AI-Powered Document Intelligence & Trustworthy Retrieval-Augmented Generation (RAG) Platform**
 
 > [!NOTE]
-> **Project Status**: Milestone 9 (Evaluation Framework) is implemented; documentation and architecture track verified M0–M9 deliverables in [docs/PROGRESS.md](docs/PROGRESS.md).
+> **Project Status**: Milestone 10 (Streamlit Frontend) is implemented; documentation and architecture track verified M0–M10 deliverables in [docs/PROGRESS.md](docs/PROGRESS.md).
 
 VeriDoc is an asynchronous, citation-enforced document intelligence platform that combines PostgreSQL full-text search, `pgvector` semantic retrieval, Reciprocal Rank Fusion (RRF), structured LLM generation, deterministic citation verification, evidence-based abstention, and automated evaluation to answer questions reliably from uploaded PDF documents.
 
@@ -110,6 +110,21 @@ docker compose up --build
 - `POST /api/v1/chat/query` orchestrates hybrid retrieval, untrusted-data prompt framing, Gemini structured JSON generation via `google-genai`, and `query_logs` telemetry persistence; if `GEMINI_API_KEY` is missing, the endpoint fails cleanly with `503 LLM_CONFIG_ERROR` rather than silently falling back to a mock response.
 - Automated tests use `MockLLMProvider` behind the `LLMProvider` interface so CI and local `pytest` runs require no live API key.
 
+### Streamlit Frontend (Milestone 10)
+- `frontend` (`veridoc-frontend`) runs Streamlit on `http://localhost:8501` and connects internally over Docker DNS to `http://api:8000` (never `localhost` inside containers), exposing `/_stcore/health` and supporting:
+  - **Dashboard**: live `/health` (API, PostgreSQL/`pgvector`, Redis) connectivity and document counts.
+  - **Document Library**: PDF-only upload with client validation (`<= MAX_UPLOAD_SIZE_MB`, `%PDF-`), library listing/filtering, metadata/error inspection, bounded status tracking (`QUEUED`/`PROCESSING`/`COMPLETED`/`FAILED`), and confirmation-gated deletion.
+  - **Ask Documents**: document-scoped or all-completed-documents Q&A (`POST /api/v1/chat/query`), session-only conversation history, deterministically verified citation cards, supporting evidence chunks, and explicit abstention guidance.
+  - **Evaluation Dashboard (Read-Only)**: inspects persisted CLI evaluation run summaries (`GET /api/v1/evaluations/results`) without exposing execution triggers or ground-truth answers.
+- To run the Streamlit frontend locally against a running backend on `http://localhost:8000`:
+  ```powershell
+  pip install -e ".[dev,frontend]"
+  $env:BACKEND_BASE_URL = "http://localhost:8000"
+  .\.venv\Scripts\streamlit.exe run frontend/app.py --server.port 8501
+  ```
+- Frontend environment variables (documented in [.env.example](.env.example)): `FRONTEND_PORT`, `BACKEND_BASE_URL`, `API_V1_PREFIX`, `REQUEST_TIMEOUT_SECONDS`, `UPLOAD_TIMEOUT_SECONDS`, `STATUS_POLL_INTERVAL_SECONDS`, `STATUS_POLL_MAX_CHECKS`, and `DEFAULT_TOP_K`.
+- **Testing note**: Run Ruff checks (`ruff check app frontend tests migrations` and `ruff format --check app frontend tests migrations`). Full backend + frontend `pytest` runs cleanly in Python 3.12 Linux/Docker; on Windows hosts lacking `msvcp140.dll` for PyMuPDF, isolated frontend unit/workflow tests run via `pytest --noconftest tests/unit/test_frontend_api_client.py tests/unit/test_frontend_workflows.py`.
+
 ### Evaluation Runner (Milestone 9)
 - Run reproducible offline evaluation against the verified `evals/datasets/v1/` benchmark (`mock` provider by default):
   ```powershell
@@ -121,7 +136,8 @@ docker compose up --build
 
 ## Current Known Limitations (Design Baseline)
 
-- Single-workspace / public-demo authorization model in the initial release (no multi-tenant user accounts or per-user ACLs).
+- Single-workspace / public-demo authorization model in the initial release (no multi-tenant user accounts or per-user ACLs; Streamlit adds no fake frontend-only auth).
+- Persistent cross-reload Q&A chat history endpoint (`GET /api/v1/chat/history`) is not yet implemented on the backend; conversation turns in **Ask Documents** are session-scoped.
 - English-focused text search configuration (`english` + exact token handling considerations documented in [docs/DECISIONS.md](docs/DECISIONS.md)).
 - PDF-only ingestion in the initial release (text-based PDFs via PyMuPDF; OCR for scanned image-only PDFs is out of initial scope and flagged as unreadable/empty).
 - Deterministic citation verification validates provenance and quoted text, **not** logical entailment; semantic faithfulness requires separate evaluation (Milestone 9).

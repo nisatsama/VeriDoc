@@ -13,8 +13,8 @@ VeriDoc is built strictly one verified milestone at a time. Each milestone requi
 | **6** | Hybrid Retrieval | PostgreSQL FTS (`GIN`), pgvector search, RRF fusion, optional cross-encoder reranker | **Completed (`df8cbd8`)** |
 | **7** | LLM Generation | `LLMProvider` interface, Gemini integration, untrusted-data prompt design, structured output | **Completed (`8431d05`)** |
 | **8** | Citation Verification & Abstention | Deterministic provenance/quote checks, invalid citation rejection, evidence-based abstention | **Completed (`62341a7`)** |
-| **9** | Evaluation Framework | Versioned synthetic eval dataset, retrieval/citation/abstention/latency/fact metrics, CLI runner & read-only results API | **Completed (Pending Commit & Approval)** |
-| **10** | Streamlit Frontend | Document Library, Ask Documents (with citations/abstention), Evaluation Dashboard | Pending |
+| **9** | Evaluation Framework | Versioned synthetic eval dataset, retrieval/citation/abstention/latency/fact metrics, CLI runner & read-only results API | **Completed (`4317cf2`)** |
+| **10** | Streamlit Frontend | Dashboard, Document Library (upload/status/details/delete), Ask Documents (citations/abstention), Read-Only Evaluation Dashboard | **Completed (Pending Push & Approval)** |
 | **11** | Integration, Security & Reliability | E2E workflow tests, upload security, prompt injection, deletion consistency, bug fixes | Pending |
 | **12** | Deployment & Final Documentation | Production Docker/cloud setup, managed DB/Redis/storage, deployed E2E verification, final docs | Pending |
 
@@ -31,6 +31,6 @@ VeriDoc is built strictly one verified milestone at a time. Each milestone requi
 - **Milestone 7**: Grounded prompt produces structured JSON answers with token telemetry; `LLMProvider` is mockable in automated tests.
 - **Milestone 8**: Valid citations pass; fabricated document/chunk IDs, wrong pages, unretrieved chunks, or mismatched quotes fail; unsupported queries trigger abstention.
 - **Milestone 9**: Benchmark CLI executes reproducibly over `evals/datasets/v1/` (36 cases), persists run/metric telemetry and heartbeat state, enforces quality gates (`5e130cb7-1bdb-4478-bf77-90738936f80f` on synthetic `v1` with `mock` provider; `faithfulness_score=null`), cleans up run fixtures, and exposes read-only `/api/v1/evaluations/results` endpoints.
-- **Milestone 10**: All 3 Streamlit screens operate purely over `/api/v1` and render live status, citations, abstention messages, and real eval runs.
+- **Milestone 10**: Decoupled Streamlit UI (`frontend/` on port `8501`, connected over `/api/v1` to `http://api:8000`) renders live `/health`, PDF upload & bounded status tracking, document library management, scoped Q&A with verified citations/abstention UX (session-scoped chat history; `chat/history` endpoint deferred/absent on backend), and read-only M9 evaluation metrics.
 - **Milestone 11**: Full upload-to-answer-to-delete E2E suite, security checks, and failure/retry tests pass with no unresolved critical defects.
 - **Milestone 12**: Deployed API, worker, DB, Redis, persistent storage, and Streamlit UI are verified live against real requests.

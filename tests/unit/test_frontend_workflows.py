@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 import frontend.app as frontend_app
 import pytest
 from frontend.api_client import VeriDocAPIClient
-from frontend.exceptions import BackendConnectionError
+from frontend.exceptions import BackendAPIError, BackendConnectionError
 from frontend.models import (
     AnswerStatus,
     ChatQueryRequestModel,
@@ -354,3 +354,56 @@ def test_document_library_delete_requires_confirmation_and_invokes_api() -> None
     delete_btn.click().run()
     assert not at.exception
     assert stub.deleted_ids == [str(stub.doc_id)]
+
+
+@pytest.mark.unit
+def test_chat_page_displays_backend_error_cleanly_on_llm_config_failure() -> None:
+    """Ask Documents displays BackendAPIError (e.g. 503 LLM_CONFIG_ERROR) without crashing."""
+
+    class FailingChatClient(StubFrontendClient):
+        def query_documents(self, request: ChatQueryRequestModel) -> ChatQueryResponseModel:
+            raise BackendAPIError(
+                "GEMINI_API_KEY must be configured when LLM_PROVIDER is set to 'gemini'.",
+                status_code=503,
+                code="LLM_CONFIG_ERROR",
+            )
+
+    at = _new_app_test(FailingChatClient(), page="Ask Documents")
+    at.text_area(key="chat_question_input").input("What is the travel reimbursement limit?").run()
+    submit_btn = [b for b in at.button if b.label == "Ask Question"][0]
+    submit_btn.click().run()
+
+    assert not at.exception
+    assert any("LLM_CONFIG_ERROR" in err.value and "503" in err.value for err in at.error)
+
+
+@pytest.mark.unit
+def test_document_library_displays_upload_duplicate_error_cleanly(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Document Library error helper renders structured 409 DUPLICATE_DOCUMENT errors safely."""
+    from frontend.pages import render_backend_error
+    from frontend.pages.documents import handle_pdf_upload
+
+    class DuplicateUploadClient(StubFrontendClient):
+        def upload_document(self, **kwargs: object) -> object:
+            raise BackendAPIError(
+                "Document with identical SHA-256 checksum already exists.",
+                status_code=409,
+                code="DUPLICATE_DOCUMENT",
+            )
+
+    dup_client = DuplicateUploadClient()
+    with pytest.raises(BackendAPIError) as exc_info:
+        handle_pdf_upload(
+            client=dup_client,
+            filename="policy.pdf",
+            content=b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n",
+        )
+    assert exc_info.value.status_code == 409
+    assert exc_info.value.code == "DUPLICATE_DOCUMENT"
+
+    captured_errors: list[str] = []
+    monkeypatch.setattr("frontend.pages.st.error", captured_errors.append)
+    render_backend_error(exc_info.value, context="Upload rejected by backend")
+    assert any("DUPLICATE_DOCUMENT" in msg and "409" in msg for msg in captured_errors)

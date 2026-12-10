@@ -1,6 +1,5 @@
 """Integration tests for asynchronous ingestion, Redis/ARQ queueing, retries, and recovery."""
 
-import os
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -28,12 +27,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
-DEFAULT_TEST_REDIS_URL = "redis://localhost:6379/15"
-
-
-def get_test_redis_url() -> str:
-    """Resolve isolated Redis database URL for integration tests."""
-    return os.getenv("VERIDOC_TEST_REDIS_URL", DEFAULT_TEST_REDIS_URL)
+from tests.integration.conftest import assert_isolated_test_redis, get_test_redis_url
 
 
 def _build_pdf_bytes(pages: list[str], *, password: str | None = None) -> bytes:
@@ -133,6 +127,7 @@ async def test_live_redis_enqueue_and_worker_task_end_to_end(
 ) -> None:
     """Upload enqueues to live Redis and ARQ task completes parsing, chunking, and pgvector save."""
     settings = _make_async_settings(integration_db_url, tmp_path)
+    assert_isolated_test_redis(settings.redis_url.get_secret_value())
     redis_pool = await create_redis_pool(settings)
     await redis_pool.flushdb()
 
@@ -225,6 +220,7 @@ async def test_transient_retry_and_terminal_failure_leave_no_orphan_chunks(
 ) -> None:
     """Transient errors retry safely; exhausting retries marks FAILED with zero chunks."""
     settings = _make_async_settings(integration_db_url, tmp_path)
+    assert_isolated_test_redis(settings.redis_url.get_secret_value())
     redis_pool = await create_redis_pool(settings)
     await redis_pool.flushdb()
 
@@ -338,6 +334,7 @@ async def test_deterministic_pdf_failure_and_deleted_doc_and_stale_recovery(
 ) -> None:
     """Encrypted PDFs fail immediately; deleted docs skip cleanly; stale jobs recover."""
     settings = _make_async_settings(integration_db_url, tmp_path)
+    assert_isolated_test_redis(settings.redis_url.get_secret_value())
     redis_pool = await create_redis_pool(settings)
     await redis_pool.flushdb()
 

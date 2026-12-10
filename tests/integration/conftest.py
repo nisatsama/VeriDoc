@@ -3,6 +3,7 @@
 import os
 from collections.abc import AsyncGenerator, Generator
 from pathlib import Path
+from urllib.parse import urlsplit
 from uuid import UUID
 
 import asyncpg
@@ -22,11 +23,46 @@ from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 DEFAULT_TEST_DB_URL = (
     "postgresql+asyncpg://veridoc:veridoc_dev_password@localhost:5434/veridoc_test"
 )
+DEFAULT_TEST_REDIS_URL = "redis://localhost:6379/15"
+REQUIRED_TEST_DATABASE_NAME = "veridoc_test"
+REQUIRED_TEST_REDIS_DB = "15"
+
+
+def assert_isolated_test_database(database_url: str) -> str:
+    """Abort immediately unless database_url targets the isolated veridoc_test database."""
+    parsed = make_url(database_url)
+    if parsed.database != REQUIRED_TEST_DATABASE_NAME:
+        raise RuntimeError(
+            "Refusing to run destructive integration fixtures against non-test database "
+            f"{parsed.database!r}; expected {REQUIRED_TEST_DATABASE_NAME!r}."
+        )
+    return database_url
+
+
+def assert_isolated_test_redis(redis_url: str) -> str:
+    """Abort immediately unless redis_url targets isolated Redis database 15."""
+    parsed = urlsplit(redis_url.strip())
+    if parsed.scheme not in ("redis", "rediss"):
+        raise RuntimeError(f"Invalid test Redis URL scheme: {parsed.scheme!r}.")
+    db_segment = parsed.path.lstrip("/").split("/", 1)[0]
+    if db_segment != REQUIRED_TEST_REDIS_DB:
+        raise RuntimeError(
+            "Refusing to run destructive Redis operations against non-test Redis DB "
+            f"{db_segment!r}; expected {REQUIRED_TEST_REDIS_DB!r}."
+        )
+    return redis_url
 
 
 def get_test_database_url() -> str:
-    """Resolve isolated integration-test database URL."""
-    return os.getenv("VERIDOC_TEST_DATABASE_URL", DEFAULT_TEST_DB_URL)
+    """Resolve and validate isolated integration-test database URL."""
+    return assert_isolated_test_database(
+        os.getenv("VERIDOC_TEST_DATABASE_URL", DEFAULT_TEST_DB_URL)
+    )
+
+
+def get_test_redis_url() -> str:
+    """Resolve and validate isolated integration-test Redis URL."""
+    return assert_isolated_test_redis(os.getenv("VERIDOC_TEST_REDIS_URL", DEFAULT_TEST_REDIS_URL))
 
 
 def _alembic_config(database_url: str) -> Config:
@@ -40,6 +76,7 @@ def _alembic_config(database_url: str) -> Config:
 
 async def _ensure_test_database_exists(database_url: str) -> None:
     """Create the isolated test database if it does not already exist."""
+    assert_isolated_test_database(database_url)
     parsed = make_url(database_url)
     db_name = parsed.database
     if not db_name:
@@ -71,6 +108,7 @@ def integration_db_url() -> str:
     import asyncio
 
     db_url = get_test_database_url()
+    assert_isolated_test_database(db_url)
     asyncio.run(_ensure_test_database_exists(db_url))
     command.upgrade(_alembic_config(db_url), "head")
     return db_url
@@ -79,9 +117,11 @@ def integration_db_url() -> str:
 @pytest.fixture
 async def db_engine(integration_db_url: str) -> AsyncGenerator[AsyncEngine, None]:
     """Provide a clean AsyncEngine and truncate tables after each integration test."""
+    assert_isolated_test_database(integration_db_url)
     engine = create_async_engine(integration_db_url, pool_pre_ping=True)
     try:
         async with engine.begin() as conn:
+            assert_isolated_test_database(integration_db_url)
             await conn.execute(
                 text(
                     "TRUNCATE TABLE evaluation_runs, query_logs, ingestion_jobs, "

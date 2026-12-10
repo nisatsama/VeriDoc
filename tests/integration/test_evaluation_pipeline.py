@@ -114,7 +114,29 @@ async def _seed_user_document_and_log(
     return user_doc_id, user_qlog_id
 
 
+class _DeterministicEvalEmbedder:
+    """Offline 384-dim deterministic embedder for lifecycle/heartbeat integration tests."""
+
+    model_name = "deterministic-eval-lifecycle"
+    dimension = 384
+
+    def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        return [self.embed_query(text) for text in texts]
+
+    def embed_query(self, query: str) -> list[float]:
+        vec = [0.0] * 384
+        lowered = query.lower()
+        if "leave" in lowered or "pto" in lowered or "sabbatical" in lowered:
+            vec[0] = 1.0
+        elif "expense" in lowered or "lodging" in lowered or "hotel" in lowered:
+            vec[1] = 1.0
+        else:
+            vec[2] = 1.0
+        return vec
+
+
 @pytest.mark.integration
+@pytest.mark.model_integration
 async def test_full_v1_evaluation_with_real_pgvector_fts_and_isolation(
     db_engine: AsyncEngine,
     integration_db_url: str,
@@ -341,7 +363,6 @@ async def test_crash_scenarios_stale_recovery_and_concurrency_guards(
 async def test_long_running_active_evaluation_heartbeat_prevents_false_stale_failure(
     db_engine: AsyncEngine,
     integration_db_url: str,
-    bge_embedder: SentenceTransformerEmbedder,
     tmp_path: Path,
 ) -> None:
     """Periodic background heartbeat keeps long-running slow cases alive past stale timeout."""
@@ -365,7 +386,7 @@ async def test_long_running_active_evaluation_heartbeat_prevents_false_stale_fai
     )
     service = EvaluationService(
         session_factory=session_factory,
-        embedder=bge_embedder,
+        embedder=_DeterministicEvalEmbedder(),
         llm_provider=slow_llm,
         settings=settings,
     )

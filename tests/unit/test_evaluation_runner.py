@@ -27,6 +27,7 @@ from app.services.abstention_service import EvidenceSufficiencyEvaluator
 from app.services.citation_service import CitationVerificationReport, VerifiedCitation
 
 
+@pytest.mark.unit
 def test_cli_refuses_live_gemini_without_confirm_flag(monkeypatch: pytest.MonkeyPatch) -> None:
     """CLI exits non-zero before DB/network calls when --provider gemini lacks confirmation."""
     called = False
@@ -43,6 +44,7 @@ def test_cli_refuses_live_gemini_without_confirm_flag(monkeypatch: pytest.Monkey
     assert called is False
 
 
+@pytest.mark.unit
 @pytest.mark.asyncio
 async def test_cli_run_async_wires_real_embedder_from_settings(
     monkeypatch: pytest.MonkeyPatch,
@@ -130,6 +132,7 @@ async def test_cli_run_async_wires_real_embedder_from_settings(
     }
 
 
+@pytest.mark.unit
 def test_api_exposes_only_read_only_evaluation_endpoints() -> None:
     """FastAPI app exposes GET /evaluations/results* and MUST NOT expose POST /evaluations/run."""
     app = create_app()
@@ -144,6 +147,7 @@ def test_api_exposes_only_read_only_evaluation_endpoints() -> None:
     assert not any("POST" in methods or path.endswith("/run") for path, methods in eval_routes)
 
 
+@pytest.mark.unit
 def test_prompt_mock_builder_handles_all_v1_cases_without_ground_truth_access() -> None:
     """Prompt-only mock builder answers answerable cases, resists injection, handles conflicts."""
     loaded = load_eval_dataset("v1")

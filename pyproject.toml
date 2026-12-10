@@ -54,7 +54,8 @@ python_functions = ["test_*"]
 addopts = "-v --strict-markers"
 markers = [
     "unit: fast isolated unit tests without external services",
-    "integration: tests requiring live infrastructure such as PostgreSQL",
+    "integration: tests requiring live infrastructure such as PostgreSQL and Redis",
+    "model_integration: integration tests downloading or running real Hugging Face models",
 ]
 
 [tool.ruff]

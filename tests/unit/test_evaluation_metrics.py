@@ -66,6 +66,7 @@ def _candidate(
     )
 
 
+@pytest.mark.unit
 def test_precision_at_k_uses_fixed_k_denominator_when_fewer_results_returned() -> None:
     """Retrieving 1 relevant chunk out of K=5 must yield Precision@5 = 1/5 = 0.2, not 1.0."""
     anchors = [_anchor("a1", quote="Employees get 22 PTO days.")]
@@ -81,6 +82,7 @@ def test_precision_at_k_uses_fixed_k_denominator_when_fewer_results_returned() -
     assert metrics.ndcg_at_k == pytest.approx(1.0)
 
 
+@pytest.mark.unit
 def test_duplicate_chunk_ids_and_overlapping_anchors_do_not_double_credit_ndcg() -> None:
     """Duplicate chunk_ids are stripped; overlapping chunks cannot gain duplicate nDCG credit."""
     anchors = [
@@ -114,6 +116,7 @@ def test_duplicate_chunk_ids_and_overlapping_anchors_do_not_double_credit_ndcg()
     assert metrics.ndcg_at_k == pytest.approx(expected_ndcg, abs=1e-6)
 
 
+@pytest.mark.unit
 def test_zero_relevant_anchor_cases_return_none_and_are_excluded_from_means() -> None:
     """Cases with zero ground-truth anchors yield None and do not skew aggregate means."""
     zero_case = compute_case_retrieval_metrics(
@@ -141,6 +144,7 @@ def test_zero_relevant_anchor_cases_return_none_and_are_excluded_from_means() ->
     assert mixed_agg.recall_at_k == pytest.approx(1.0)
 
 
+@pytest.mark.unit
 def test_citation_metrics_enforce_one_credit_per_citation_and_null_zero_denominators() -> None:
     """Citation precision cannot exceed 1.0 even when 1 citation spans multiple anchors."""
     doc_id = uuid4()
@@ -204,6 +208,7 @@ def test_citation_metrics_enforce_one_credit_per_citation_and_null_zero_denomina
     assert empty_agg.citation_coverage is None
 
 
+@pytest.mark.unit
 def test_abstention_confusion_matrix_and_expected_fact_recall() -> None:
     """Confusion matrix computes TP/FP/FN/TN, P/R/F1, and explicit false rates cleanly."""
     # (expected_abstain, actual_abstain)
@@ -239,6 +244,7 @@ def test_abstention_confusion_matrix_and_expected_fact_recall() -> None:
     ) == (1, 2, 0.5)
 
 
+@pytest.mark.unit
 def test_quality_gates_and_run_comparison() -> None:
     """Quality gates fail deterministically on violations and comparison flags regressions."""
     good_summary = EvaluationMetricsSummary(

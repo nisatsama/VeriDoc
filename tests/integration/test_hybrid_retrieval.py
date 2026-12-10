@@ -228,6 +228,7 @@ async def test_hybrid_retrieval_combines_exact_identifiers_and_semantic_paraphra
 
 
 @pytest.mark.integration
+@pytest.mark.model_integration
 async def test_hybrid_retrieval_with_real_bge_embeddings_in_postgres(
     db_engine: AsyncEngine,
 ) -> None:

@@ -20,6 +20,7 @@ from app.ingestion.pdf_parser import PyMuPDFParser
 from pydantic import ValidationError
 
 
+@pytest.mark.unit
 def test_load_v1_dataset_verifies_counts_and_integrity() -> None:
     """Official v1 dataset loads cleanly with exact document and category counts."""
     loaded = load_eval_dataset("v1")
@@ -36,6 +37,7 @@ def test_load_v1_dataset_verifies_counts_and_integrity() -> None:
     }
 
 
+@pytest.mark.unit
 def test_v1_rendered_pdfs_preserve_all_anchors_through_parser_and_chunker(
     tmp_path: Path,
 ) -> None:
@@ -69,6 +71,7 @@ def test_v1_rendered_pdfs_preserve_all_anchors_through_parser_and_chunker(
             )
 
 
+@pytest.mark.unit
 def test_load_dataset_rejects_tampered_sha256_manifest(tmp_path: Path) -> None:
     """Mutating dataset.json after manifest generation must fail SHA-256 verification."""
     v1_src = Path("evals/datasets/v1")
@@ -84,6 +87,7 @@ def test_load_dataset_rejects_tampered_sha256_manifest(tmp_path: Path) -> None:
         load_eval_dataset("v1", base_dir=tmp_path)
 
 
+@pytest.mark.unit
 def test_load_dataset_rejects_invalid_or_missing_version(tmp_path: Path) -> None:
     """Unsupported version names or missing directories raise DatasetIntegrityError."""
     with pytest.raises(DatasetIntegrityError, match="Unsupported"):
@@ -93,6 +97,7 @@ def test_load_dataset_rejects_invalid_or_missing_version(tmp_path: Path) -> None
         load_eval_dataset("v99", base_dir=tmp_path)
 
 
+@pytest.mark.unit
 def test_load_dataset_rejects_duplicate_case_ids_and_broken_anchors(tmp_path: Path) -> None:
     """Schema/cross-reference integrity checks catch duplicate IDs and missing quote anchors."""
     v1_src = Path("evals/datasets/v1")
@@ -114,6 +119,7 @@ def test_load_dataset_rejects_duplicate_case_ids_and_broken_anchors(tmp_path: Pa
         load_eval_dataset("v1", base_dir=tmp_path)
 
 
+@pytest.mark.unit
 def test_eval_case_rejects_abstain_with_expected_facts() -> None:
     """Cases expecting abstention cannot simultaneously specify expected_facts."""
     with pytest.raises(ValidationError, match="expected_facts"):

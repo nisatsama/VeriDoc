@@ -48,13 +48,22 @@ jobs:
 
           def count_items(*args: str) -> int:
               out = subprocess.check_output(
-                  [sys.executable, "-m", "pytest", "--collect-only", "-q", *args],
+                  [
+                      sys.executable,
+                      "-m",
+                      "pytest",
+                      "-o",
+                      "addopts=--strict-markers",
+                      "--collect-only",
+                      "-qq",
+                      *args,
+                  ],
                   text=True,
               )
               return sum(
-                  1
+                  int(line.rsplit(": ", 1)[1])
                   for line in out.splitlines()
-                  if line.strip().startswith("tests/") and "::" in line
+                  if line.strip().startswith("tests/") and ": " in line
               )
 
           all_items = count_items()
@@ -62,14 +71,20 @@ jobs:
           unit_mark = count_items("tests/unit", "-m", "unit")
           int_dir = count_items("tests/integration")
           int_mark = count_items("tests/integration", "-m", "integration")
+          int_det = count_items("tests/integration", "-m", "integration and not model_integration")
+          model_int = count_items("tests/integration", "-m", "model_integration")
           union_mark = count_items("-m", "unit or integration")
 
           print(
               f"all={all_items}, unit_dir={unit_dir}, unit_mark={unit_mark}, "
-              f"int_dir={int_dir}, int_mark={int_mark}, union={union_mark}"
+              f"int_dir={int_dir}, int_mark={int_mark}, int_det={int_det}, "
+              f"model_int={model_int}, union={union_mark}"
           )
-          assert unit_dir == unit_mark, f"Unit marker mismatch: {unit_dir} != {unit_mark}"
-          assert int_dir == int_mark, f"Integration marker mismatch: {int_dir} != {int_mark}"
+          assert unit_dir == unit_mark > 0, f"Unit marker mismatch: {unit_dir} != {unit_mark}"
+          assert int_dir == int_mark > 0, f"Integration marker mismatch: {int_dir} != {int_mark}"
+          assert int_det + model_int == int_mark, (
+              f"Model marker split mismatch: {int_det} + {model_int} != {int_mark}"
+          )
           assert union_mark == all_items == (unit_mark + int_mark), (
               f"Total collection mismatch: union={union_mark}, all={all_items}"
           )

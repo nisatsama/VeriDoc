@@ -423,3 +423,88 @@ async def test_long_running_active_evaluation_heartbeat_prevents_false_stale_fai
     async with session_factory() as session:
         count_docs = await session.scalar(select(func.count(Document.id)))
         assert count_docs == 0
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_evaluation_api_boundaries_filters_pagination_and_404(
+    db_engine: AsyncEngine,
+    integration_client: TestClient,
+) -> None:
+    """Verify evaluation API pagination, version filtering, 404/422 handling, and no POST /run."""
+    session_factory = async_sessionmaker(db_engine, class_=AsyncSession, expire_on_commit=False)
+    base_time = datetime.now(UTC) - timedelta(minutes=10)
+    run_old_v1 = uuid.uuid4()
+    run_mid_v2 = uuid.uuid4()
+    run_new_v1 = uuid.uuid4()
+
+    async with session_factory() as session:
+        session.add_all(
+            [
+                EvaluationRun(
+                    id=run_old_v1,
+                    dataset_version="v1",
+                    status=EvaluationRunStatus.COMPLETED.value,
+                    created_at=base_time,
+                    heartbeat_at=base_time,
+                    completed_at=base_time,
+                    sample_results=[{"case_id": "eval-001", "status": "COMPLETED"}],
+                ),
+                EvaluationRun(
+                    id=run_mid_v2,
+                    dataset_version="v2",
+                    status=EvaluationRunStatus.FAILED.value,
+                    created_at=base_time + timedelta(minutes=1),
+                    heartbeat_at=base_time + timedelta(minutes=1),
+                    completed_at=base_time + timedelta(minutes=1),
+                    failure_summary="Simulated timeout",
+                    sample_results=[{"case_id": "eval-101", "status": "FAILED"}],
+                ),
+                EvaluationRun(
+                    id=run_new_v1,
+                    dataset_version="v1",
+                    status=EvaluationRunStatus.COMPLETED.value,
+                    created_at=base_time + timedelta(minutes=2),
+                    heartbeat_at=base_time + timedelta(minutes=2),
+                    completed_at=base_time + timedelta(minutes=2),
+                    sample_results=[{"case_id": "eval-002", "status": "COMPLETED"}],
+                ),
+            ]
+        )
+        await session.commit()
+
+    page_resp = integration_client.get("/api/v1/evaluations/results?limit=1&offset=1")
+    assert page_resp.status_code == 200
+    page_body = page_resp.json()
+    assert page_body["total"] == 3
+    assert page_body["limit"] == 1
+    assert page_body["offset"] == 1
+    assert len(page_body["items"]) == 1
+    assert page_body["items"][0]["run_id"] == str(run_mid_v2)
+    assert "sample_results" not in page_body["items"][0]
+
+    v1_resp = integration_client.get("/api/v1/evaluations/results?dataset_version=v1")
+    assert v1_resp.status_code == 200
+    v1_body = v1_resp.json()
+    assert v1_body["total"] == 2
+    assert [item["run_id"] for item in v1_body["items"]] == [str(run_new_v1), str(run_old_v1)]
+
+    detail_resp = integration_client.get(f"/api/v1/evaluations/results/{run_mid_v2}")
+    assert detail_resp.status_code == 200
+    assert detail_resp.json()["sample_results"] == [{"case_id": "eval-101", "status": "FAILED"}]
+
+    for bad_query in ("limit=0", "limit=101", "offset=-1"):
+        bad_resp = integration_client.get(f"/api/v1/evaluations/results?{bad_query}")
+        assert bad_resp.status_code == 422
+        assert bad_resp.json()["error"]["code"] == "VALIDATION_ERROR"
+
+    missing_resp = integration_client.get(f"/api/v1/evaluations/results/{uuid.uuid4()}")
+    assert missing_resp.status_code == 404
+    assert missing_resp.json()["error"]["code"] == "NOT_FOUND"
+
+    invalid_uuid_resp = integration_client.get("/api/v1/evaluations/results/not-a-uuid")
+    assert invalid_uuid_resp.status_code == 422
+    assert invalid_uuid_resp.json()["error"]["code"] == "VALIDATION_ERROR"
+
+    post_run_resp = integration_client.post("/api/v1/evaluations/run")
+    assert post_run_resp.status_code in {404, 405}

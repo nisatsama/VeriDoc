@@ -3,7 +3,7 @@
 **AI-Powered Document Intelligence & Trustworthy Retrieval-Augmented Generation (RAG) Platform**
 
 > [!NOTE]
-> **Project Status**: Milestone 10 (Streamlit Frontend) is implemented; documentation and architecture track verified M0–M10 deliverables in [docs/PROGRESS.md](docs/PROGRESS.md).
+> **Project Status**: Milestone 11 (Testing, Security & Documentation Hardening) is complete; verified M0–M11 deliverables, tests, and CI workflows are recorded in [docs/PROGRESS.md](docs/PROGRESS.md) and [docs/TESTING.md](docs/TESTING.md).
 
 VeriDoc is an asynchronous, citation-enforced document intelligence platform that combines PostgreSQL full-text search, `pgvector` semantic retrieval, Reciprocal Rank Fusion (RRF), structured LLM generation, deterministic citation verification, evidence-based abstention, and automated evaluation to answer questions reliably from uploaded PDF documents.
 
@@ -50,6 +50,7 @@ Detailed architectural specifications:
 - [API Specification](docs/API_SPECIFICATION.md)
 - [Engineering Decisions](docs/DECISIONS.md)
 - [Development Roadmap](docs/DEVELOPMENT_ROADMAP.md)
+- [Testing Guide](docs/TESTING.md)
 - [Progress Log](docs/PROGRESS.md)
 
 ---
@@ -83,7 +84,7 @@ Milestone 1 provides the FastAPI application foundation, `GET /health` endpoint,
 cp .env.example .env
 & "$env:LOCALAPPDATA\Programs\Python\Python312\python.exe" -m venv .venv
 .\.venv\Scripts\Activate.ps1
-pip install -e ".[dev]"
+pip install --extra-index-url https://download.pytorch.org/whl/cpu -e ".[dev,frontend]"
 uvicorn app.main:app --reload
 ```
 
@@ -123,7 +124,7 @@ docker compose up --build
   .\.venv\Scripts\streamlit.exe run frontend/app.py --server.port 8501
   ```
 - Frontend environment variables (documented in [.env.example](.env.example)): `FRONTEND_PORT`, `BACKEND_BASE_URL`, `API_V1_PREFIX`, `REQUEST_TIMEOUT_SECONDS`, `UPLOAD_TIMEOUT_SECONDS`, `STATUS_POLL_INTERVAL_SECONDS`, `STATUS_POLL_MAX_CHECKS`, and `DEFAULT_TOP_K`.
-- **Testing note**: Run Ruff checks (`ruff check app frontend tests migrations` and `ruff format --check app frontend tests migrations`). Full backend + frontend `pytest` runs cleanly in Python 3.12 Linux/Docker; on Windows hosts lacking `msvcp140.dll` for PyMuPDF, isolated frontend unit/workflow tests run via `pytest --noconftest tests/unit/test_frontend_api_client.py tests/unit/test_frontend_workflows.py`.
+- **Testing & CI**: Automated checks run Ruff (`check` and `format --check`), pytest marker parity validation, offline unit and deterministic integration tests (`.github/workflows/ci.yml` with `HF_HUB_OFFLINE=1` against `veridoc_test` and Redis DB `15`), and scheduled/manual real-BGE model integration tests (`.github/workflows/model-integration.yml`). Full command reference and Windows host vs. Linux Docker instructions live in [docs/TESTING.md](docs/TESTING.md).
 
 ### Evaluation Runner (Milestone 9)
 - Run reproducible offline evaluation against the verified `evals/datasets/v1/` benchmark (`mock` provider by default):

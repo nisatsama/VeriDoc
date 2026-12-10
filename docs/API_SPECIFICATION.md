@@ -203,26 +203,9 @@ Answers a natural-language question grounded in completed uploaded documents.
   - `503 Service Unavailable` (`LLM_CONFIG_ERROR` when `GEMINI_API_KEY` is missing or authentication fails)
   - `504 Gateway Timeout` (`LLM_TIMEOUT` when upstream LLM call exceeds `LLM_TIMEOUT_SECONDS`)
 
-### `GET /api/v1/chat/history`
-Returns recent query logs (`limit` default `20`, max `100`).
-
-- **Response `200 OK`**:
-```json
-{
-  "items": [
-    {
-      "id": "a1b2c3d4-...",
-      "question": "When can an employee start taking paid leave?",
-      "answer": "...",
-      "abstained": false,
-      "citations": [],
-      "latency_ms": 420,
-      "created_at": "2026-12-02T09:05:00Z"
-    }
-  ],
-  "total": 1
-}
-```
+### `GET /api/v1/chat/history` *(Not Implemented / Deferred)*
+- Persistent cross-session Q&A history retrieval is **not implemented** on the backend in the current release (`app/api/v1/chat.py` exposes only `POST /api/v1/chat/query`).
+- Query telemetry continues to be stored in `query_logs` (`POST /api/v1/chat/query`), while the Streamlit **Ask Documents** view manages interactive conversation turns in `st.session_state`.
 
 ---
 
@@ -231,7 +214,7 @@ Returns recent query logs (`limit` default `20`, max `100`).
 > **Design Safety Note**: Evaluation execution runs primarily via CLI (`python -m app.evaluation.cli`). `POST /api/v1/evaluations/run` is intentionally **deferred** until authentication, rate limiting, and concurrency protections are added so unauthenticated HTTP callers cannot trigger unbounded LLM spend or ingestion workloads.
 
 ### `GET /api/v1/evaluations/results`
-Lists persisted evaluation runs ordered by `created_at DESC` (omitting `sample_results` to keep list payloads compact; supports optional `dataset_version`, `limit`, `offset`).
+Lists persisted evaluation runs ordered by `created_at DESC` (omitting `sample_results` to keep list payloads compact; supports optional `dataset_version`, `limit` `1..100`, `offset` `>=0`).
 
 - **Response `200 OK`**:
 ```json
@@ -256,18 +239,23 @@ Lists persisted evaluation runs ordered by `created_at DESC` (omitting `sample_r
 ```
 
 ### `GET /api/v1/evaluations/results/{run_id}`
-Returns full self-contained details for a single persisted evaluation run, including per-case `sample_results` (remaining complete even after ephemeral fixture documents and eval `query_logs` are deleted). Returns `404 NOT_FOUND` if `run_id` does not exist.
+Returns full self-contained details for a single persisted evaluation run, including per-case `sample_results` (remaining complete even after ephemeral fixture documents and eval `query_logs` are deleted).
 
 - **Response `200 OK`**:
 ```json
 {
-  "id": "e1f2a3b4-...",
-  "dataset_name": "default",
+  "run_id": "e1f2a3b4-...",
+  "dataset_version": "v1",
   "status": "COMPLETED",
+  "heartbeat_at": "2026-12-04T09:10:05Z",
+  "created_at": "2026-12-04T09:10:00Z",
+  "completed_at": "2026-12-04T09:10:05Z",
   "config": {},
   "metrics": {},
-  "sample_results": [],
-  "created_at": "2026-12-02T09:10:00Z"
+  "failure_summary": null,
+  "sample_results": []
 }
 ```
-- **Error `404 Not Found`**: `EVALUATION_RUN_NOT_FOUND`
+- **Error Responses**:
+  - `404 Not Found` (`NOT_FOUND` when `run_id` does not exist)
+  - `422 Unprocessable Entity` (`VALIDATION_ERROR` for invalid UUID or pagination parameters)

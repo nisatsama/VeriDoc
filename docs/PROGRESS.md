@@ -1,16 +1,39 @@
 # Progress Log — VeriDoc
 
 ## Current Status
-- **Active Phase**: Milestone 10 Complete (Pending Approval for Milestone 11)
+- **Active Phase**: Milestone 11 Complete (Awaiting Approval for Milestone 12)
 - **Branch**: `main`
-- **Implemented Code**: Foundation package (`app/`), Alembic migrations (`0001`, `0002` HNSW, `0003` `query_logs`, `0004` `evaluation_runs`), SQLAlchemy ORM models, Document Management API (`/api/v1/documents`), PyMuPDF parser, structure-aware chunker, `BAAI/bge-small-en-v1.5` embedder, repositories (`DocumentRepository`, `ChunkRepository`, `IngestionJobRepository`, `QueryRepository`, `EvaluationRepository`), `IngestionPipeline`, `IngestionService`, Redis/ARQ worker (`app/workers/`), hybrid retrieval (`app/retrieval/` + `RetrievalService`), grounded LLM layer (`app/llm/`, `GenerationService`, `POST /api/v1/chat/query`), deterministic citation verification (`CitationService`), evidence sufficiency & abstention (`EvidenceSufficiencyEvaluator`), reproducible evaluation framework (`app/evaluation/`, `evals/datasets/v1/`, `EvaluationService`, CLI runner, read-only `/api/v1/evaluations/results` endpoints), decoupled Streamlit frontend (`frontend/` + `veridoc-frontend` Docker service), and unit + integration tests (`tests/`).
+- **Implemented Code**: Foundation package (`app/`), Alembic migrations (`0001`, `0002` HNSW, `0003` `query_logs`, `0004` `evaluation_runs`), SQLAlchemy ORM models, Document Management API (`/api/v1/documents`), PyMuPDF parser, structure-aware chunker, `BAAI/bge-small-en-v1.5` embedder, repositories (`DocumentRepository`, `ChunkRepository`, `IngestionJobRepository`, `QueryRepository`, `EvaluationRepository`), `IngestionPipeline`, `IngestionService`, Redis/ARQ worker (`app/workers/`), hybrid retrieval (`app/retrieval/` + `RetrievalService`), grounded LLM layer (`app/llm/`, `GenerationService`, `POST /api/v1/chat/query`), deterministic citation verification (`CitationService`), evidence sufficiency & abstention (`EvidenceSufficiencyEvaluator`), reproducible evaluation framework (`app/evaluation/`, `evals/datasets/v1/`, `EvaluationService`, CLI runner, read-only `/api/v1/evaluations/results` endpoints), decoupled Streamlit frontend (`frontend/` + `veridoc-frontend` Docker service), GitHub Actions CI workflows (`.github/workflows/ci.yml`, `.github/workflows/model-integration.yml`), and comprehensive unit/integration/E2E/security tests (`tests/`).
 
 ---
 
 ## Milestone History
 
+### Milestone 11 — Testing, Security & Documentation Hardening
+- **Status**: Completed (Awaiting Approval for Milestone 12)
+- **Date**: 2026-12-10
+- **Summary**:
+  - Normalized pytest markers across the entire test suite (`unit`, `integration`, `model_integration` registered in `pyproject.toml`), adding `@pytest.mark.unit` to all 16 evaluation unit tests and isolating Hugging Face BGE model tests (`test_hybrid_retrieval_with_real_bge_embeddings_in_postgres`, `test_full_v1_evaluation_with_real_pgvector_fts_and_isolation`) under `@pytest.mark.model_integration` alongside deterministic integration helpers.
+  - Enforced strict isolation guards in `tests/integration/conftest.py` (`assert_isolated_test_database` requiring database `veridoc_test`; `assert_isolated_test_redis` requiring Redis DB `15`; `get_test_redis_url` wired into Redis integration tests) before any destructive setup, truncation, Alembic round-trip, or Redis flush runs.
+  - Added security, validation, and frontend error-path tests (`tests/unit/test_security_and_validation.py` covering CORS allow/block policy, `_resolve_request_id` CRLF/unsafe header rejection, `ChatQueryRequest` 422 bounds, `JsonLogFormatter` fake-secret/sensitive-text redaction via `caplog`, and isolation guard unit checks; expanded `tests/unit/test_frontend_workflows.py` `AppTest` coverage for `503 LLM_CONFIG_ERROR` and `409` duplicate upload handling).
+  - Added evaluation API boundary integration coverage (`test_evaluation_api_boundaries_filters_pagination_and_404` in `tests/integration/test_evaluation_pipeline.py`) and built a true API-to-worker E2E integration suite (`tests/integration/test_e2e_workflow.py`) driving FastAPI + `VeriDocAPIClient` + real PostgreSQL `veridoc_test` + live Redis DB `15` + real in-process `arq.worker.Worker` (with explicit `asyncio.Event` startup readiness gating, `PyMuPDFParser`, `StructureAwareChunker`, deterministic 384-dim embeddings, `MockLLMProvider`, provenance citation & abstention verification, cascade deletion verification, and encrypted/empty PDF cleanup).
+  - Added `.github/workflows/ci.yml` (offline CI with `HF_HUB_OFFLINE=1`, Ruff checks, `docker compose config -q`, marker parity verification, `-m unit`, Alembic round-trip, and `-m "integration and not model_integration"` against `pgvector/pgvector:pg16` + `redis:7-alpine`) and `.github/workflows/model-integration.yml` (manual + weekly scheduled `-m model_integration` workflow with HF caching).
+  - Rewrote [docs/TESTING.md](TESTING.md) with verified Windows PowerShell 5.1 vs. Linux Docker commands, reconciled stale routes/schemas in [docs/API_SPECIFICATION.md](API_SPECIFICATION.md) (deferred `GET /api/v1/chat/history` and actual `EvaluationRunDetailResponse`), and updated [docs/DEVELOPMENT_ROADMAP.md](DEVELOPMENT_ROADMAP.md) and [README.md](../README.md).
+- **Tests & Checks Run**:
+  - Marker parity check (inside isolated `veridoc-test-runner:tmp`): `all=150`, `unit_dir=120 == unit_mark=120`, `int_dir=30 == int_mark=30`, `int_det=28 + model_int=2 == 30`, `union=150 == all=150`.
+  - Offline unit tests (`pytest tests/unit -m unit`, `HF_HUB_OFFLINE=1`): `120 passed`, `0 failed`, `0 skipped` (`26.34s`).
+  - Offline deterministic integration tests (`pytest tests/integration -m "integration and not model_integration"`, `HF_HUB_OFFLINE=1`, including Alembic `upgrade/downgrade/upgrade` and ARQ worker E2E): `28 passed`, `0 failed`, `0 skipped`, `2 deselected` (`13.68s`).
+  - Model integration tests (`pytest tests/integration -m model_integration` with `veridoc_hf_cache`): `2 passed`, `0 failed`, `0 skipped`, `28 deselected` (`44.99s`).
+  - Full combined suite (`pytest` in Linux Docker): **`150 passed`**, `0 failed`, `0 skipped` (`62.94s`).
+  - Windows host native checks: `.venv\Scripts\pytest.exe --noconftest tests/unit/test_frontend_api_client.py tests/unit/test_frontend_workflows.py` (`15 passed` in `10.75s`), `ruff check app frontend tests migrations` (`All checks passed!`), `ruff format --check app frontend tests migrations` (`129 files already formatted`), `docker compose config -q` (passed), and YAML validation on both GitHub Actions workflows.
+  - Docker runtime verified (`veridoc-api`, `veridoc-worker`, `veridoc-postgres`, `veridoc-redis`, `veridoc-frontend` all `healthy`, `alembic current == 0004_add_evaluation_runs_table (head)`, M9 run `5e130cb7-1bdb-4478-bf77-90738936f80f` intact, ShelfSense/HookForge containers untouched).
+- **Known Limitations / Notes**:
+  - Windows hosts lacking Microsoft Visual C++ `msvcp140.dll` cannot import `pymupdf` (`fitz`) directly in host `.venv`; full backend/E2E pytest verification runs cleanly in Linux/Docker or CI `ubuntu-latest`.
+  - GitHub Actions workflow execution is validated syntactically and mirrors verified local Docker/pytest steps, pending live run on GitHub-hosted runners after push.
+  - Citation verification tests prove deterministic provenance/quote traceability and abstention handling, **not** semantic entailment or live Gemini accuracy (automated suites mock LLM calls via `MockLLMProvider`).
+
 ### Milestone 10 — Streamlit Frontend
-- **Status**: Completed (Awaiting Approval for Milestone 11)
+- **Status**: Completed (`348ea61`)
 - **Date**: 2026-12-05
 - **Summary**:
   - Created decoupled `frontend/` Python package with `FrontendSettings` (`frontend/config.py`), typed exception hierarchy (`frontend/exceptions.py`), Pydantic v2 client DTOs (`frontend/models.py`), display/metric formatting (`frontend/formatting.py`), client-side PDF validation (`frontend/validation.py`), and `httpx`-backed `VeriDocAPIClient` (`frontend/api_client.py`) consuming strictly existing FastAPI endpoints.
@@ -231,5 +254,4 @@
 ---
 
 ## Remaining Milestones
-- Milestone 11: Integration, Security and Reliability
 - Milestone 12: Deployment and Final Documentation

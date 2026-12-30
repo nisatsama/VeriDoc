@@ -14,8 +14,11 @@ from app.core.config import Settings
 from app.core.constants import ErrorCode
 from app.core.exceptions import (
     BadRequestError,
+    CorruptedDocumentError,
     CorruptedPDFError,
+    DocumentParsingError,
     EmbeddingError,
+    EmptyDocumentError,
     EmptyPDFError,
     EncryptedPDFError,
     PDFParsingError,
@@ -73,6 +76,12 @@ def classify_and_sanitize_error(exc: Exception) -> tuple[str, bool]:
         if exc.code == ErrorCode.PDF_FILE_NOT_FOUND:
             return "Stored PDF file could not be found for ingestion.", False
         return "PDF document could not be parsed.", False
+    if isinstance(exc, EmptyDocumentError):
+        return "Document contains no extractable text.", False
+    if isinstance(exc, CorruptedDocumentError):
+        return "Document file is corrupted or unreadable.", False
+    if isinstance(exc, DocumentParsingError):
+        return "Document could not be parsed.", False
     if isinstance(exc, BadRequestError):
         return "Document ingestion parameters or storage path are invalid.", False
     if isinstance(exc, EmbeddingError):
@@ -173,6 +182,11 @@ class IngestionService:
                     page_count=pipeline_result.page_count,
                     chunks=pipeline_result.chunks,
                     embeddings=pipeline_result.embeddings,
+                    source_format=pipeline_result.source_format,
+                    metadata=pipeline_result.metadata,
+                    enrichment=pipeline_result.enrichment,
+                    section_count=pipeline_result.section_count,
+                    table_count=pipeline_result.table_count,
                 )
         except Exception as exc:
             safe_msg, retryable = classify_and_sanitize_error(exc)

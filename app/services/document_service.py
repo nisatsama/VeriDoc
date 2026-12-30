@@ -12,8 +12,13 @@ from sqlalchemy.exc import IntegrityError
 
 from app.core.config import Settings
 from app.core.constants import (
+    ALLOWED_DOCUMENT_CONTENT_TYPES,
+    ALLOWED_DOCUMENT_EXTENSIONS,
     ALLOWED_PDF_CONTENT_TYPES,
     ALLOWED_PDF_EXTENSIONS,
+    DOCX_CONTENT_TYPE,
+    DOCX_MAGIC_BYTES,
+    EXTENSION_TO_FORMAT,
     PDF_MAGIC_BYTES,
     DocumentStatus,
     ErrorCode,
@@ -158,6 +163,111 @@ async def stream_and_validate_pdf_to_file(
         raise
 
 
+def _validate_document_metadata(upload: UploadFile) -> tuple[str, str, str, str]:
+    """Validate extension and MIME type for PDF, DOCX, and TXT uploads."""
+    safe_name = sanitize_filename(upload.filename)
+    ext = Path(safe_name).suffix.lower()
+    if ext not in ALLOWED_DOCUMENT_EXTENSIONS:
+        allowed = ", ".join(ALLOWED_DOCUMENT_EXTENSIONS)
+        raise BadRequestError(
+            f"Unsupported file type. Accepted extensions: {allowed}.",
+            code=ErrorCode.INVALID_FILE_TYPE,
+        )
+
+    content_type = (upload.content_type or "").split(";", 1)[0].strip().lower()
+    expected_mimes: dict[str, tuple[str, ...]] = {
+        ".pdf": ALLOWED_PDF_CONTENT_TYPES,
+        ".docx": (DOCX_CONTENT_TYPE, "application/octet-stream"),
+        ".txt": ("text/plain",),
+    }
+    if content_type not in expected_mimes[ext]:
+        raise BadRequestError(
+            f"Unsupported content type '{content_type}' for '{ext}' upload.",
+            code=ErrorCode.INVALID_FILE_TYPE,
+        )
+
+    canonical_mime = DOCX_CONTENT_TYPE if ext == ".docx" else content_type
+    if canonical_mime not in ALLOWED_DOCUMENT_CONTENT_TYPES:
+        raise BadRequestError(
+            "Unsupported content type.",
+            code=ErrorCode.INVALID_FILE_TYPE,
+        )
+    return safe_name, ext, EXTENSION_TO_FORMAT[ext], canonical_mime
+
+
+async def stream_and_validate_document_to_file(
+    upload: UploadFile,
+    *,
+    target_path: Path,
+    max_size_bytes: int,
+) -> tuple[str, int, str, str, str]:
+    """Stream PDF/DOCX/TXT directly to disk with format-specific header checks."""
+    safe_name, ext, source_format, content_type = _validate_document_metadata(upload)
+    if ext == ".pdf":
+        # Preserve exact PDF validation semantics and error codes.
+        name, size, checksum, mime = await stream_and_validate_pdf_to_file(
+            upload,
+            target_path=target_path,
+            max_size_bytes=max_size_bytes,
+        )
+        return name, size, checksum, mime, "pdf"
+
+    hasher = hashlib.sha256()
+    header_buf = bytearray()
+    total_size = 0
+    header_checked = False
+    file_obj = await asyncio.to_thread(target_path.open, "wb")
+    try:
+        while True:
+            chunk = await upload.read(_READ_CHUNK_BYTES)
+            if not chunk:
+                break
+
+            total_size += len(chunk)
+            if total_size > max_size_bytes:
+                raise PayloadTooLargeError(
+                    f"Uploaded file exceeds maximum allowed size of {max_size_bytes} bytes.",
+                    code=ErrorCode.FILE_TOO_LARGE,
+                )
+
+            if ext == ".docx" and not header_checked:
+                header_buf.extend(chunk[: len(DOCX_MAGIC_BYTES) - len(header_buf)])
+                if len(header_buf) >= len(DOCX_MAGIC_BYTES):
+                    if not header_buf.startswith(DOCX_MAGIC_BYTES):
+                        raise BadRequestError(
+                            "File content does not match a valid DOCX archive header.",
+                            code=ErrorCode.INVALID_DOCX,
+                        )
+                    header_checked = True
+            elif ext == ".txt" and b"\x00" in chunk:
+                raise BadRequestError(
+                    "Uploaded TXT file appears to contain binary data.",
+                    code=ErrorCode.INVALID_TXT,
+                )
+
+            hasher.update(chunk)
+            await asyncio.to_thread(file_obj.write, chunk)
+
+        if total_size == 0:
+            raise BadRequestError("Uploaded file is empty.", code=ErrorCode.EMPTY_FILE)
+
+        if ext == ".docx" and not header_checked:
+            raise BadRequestError(
+                "File content does not match a valid DOCX archive header.",
+                code=ErrorCode.INVALID_DOCX,
+            )
+
+        await asyncio.to_thread(file_obj.close)
+        file_obj = None
+        return safe_name, total_size, hasher.hexdigest(), content_type, source_format
+    except BaseException:
+        if file_obj is not None:
+            await asyncio.to_thread(file_obj.close)
+            file_obj = None
+        await asyncio.to_thread(target_path.unlink, missing_ok=True)
+        raise
+
+
 class DocumentService:
     """Coordinates document validation, file storage, persistence, and job enqueueing."""
 
@@ -173,14 +283,21 @@ class DocumentService:
 
     async def upload_document(self, upload: UploadFile) -> DocumentUploadResponse:
         """Validate, stream to disk, deduplicate, persist QUEUED rows, and enqueue ingestion."""
+        safe_name_preview, ext, _fmt_preview, _mime_preview = _validate_document_metadata(upload)
         document_id = uuid.uuid4()
         job_id = uuid.uuid4()
-        storage_key = f"{document_id}.pdf"
+        storage_key = f"{document_id}{ext}"
         storage_root = self._settings.storage_dir
         await asyncio.to_thread(storage_root.mkdir, parents=True, exist_ok=True)
         target_path = resolve_safe_storage_path(storage_root, storage_key)
 
-        safe_name, file_size, checksum, content_type = await stream_and_validate_pdf_to_file(
+        (
+            safe_name,
+            file_size,
+            checksum,
+            content_type,
+            source_format,
+        ) = await stream_and_validate_document_to_file(
             upload,
             target_path=target_path,
             max_size_bytes=self._settings.max_upload_size_bytes,
@@ -204,11 +321,12 @@ class DocumentService:
 
         document = Document(
             id=document_id,
-            filename=safe_name,
+            filename=safe_name or safe_name_preview,
             checksum=checksum,
             storage_path=storage_key,
             file_size=file_size,
             content_type=content_type,
+            source_format=source_format,
             status=DocumentStatus.QUEUED.value,
         )
         job = IngestionJob(

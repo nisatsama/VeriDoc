@@ -74,6 +74,7 @@ def _redact_value(value: Any, *, key: str | None = None) -> Any:
         return tuple(_redact_value(item) for item in value)
     return value
 
+
 _RESERVED_RECORD_ATTRS = {
     "args",
     "asctime",

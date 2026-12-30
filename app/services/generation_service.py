@@ -68,9 +68,7 @@ class GenerationService:
         self._query_repository = query_repository
         self._settings = settings
         if citation_service is None:
-            raise ValueError(
-                "GenerationService requires an explicitly configured CitationService."
-            )
+            raise ValueError("GenerationService requires an explicitly configured CitationService.")
         self._citation_service = citation_service
         self._sufficiency_evaluator = sufficiency_evaluator or EvidenceSufficiencyEvaluator()
 

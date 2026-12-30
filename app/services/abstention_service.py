@@ -181,10 +181,7 @@ _TIME_SCOPE_RE = re.compile(
 
 _SUBJECT_BOILERPLATE: frozenset[str] = frozenset(
     {
-        "acme",
-        "corp",
         "page",
-        "handbook",
         "manual",
         "addendum",
         "annual",

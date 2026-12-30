@@ -199,9 +199,13 @@ class Settings(BaseSettings):
     @field_validator("database_url")
     @classmethod
     def validate_database_url(cls, value: SecretStr) -> SecretStr:
-        """Ensure configured database URL is non-empty and uses a PostgreSQL dialect."""
+        """Ensure PostgreSQL URL and normalize Render-style schemes for asyncpg."""
         raw = value.get_secret_value().strip()
-        if not raw.startswith(("postgresql+asyncpg://", "postgresql://", "postgresql+psycopg://")):
+        if raw.startswith("postgres://"):
+            raw = "postgresql+asyncpg://" + raw[len("postgres://") :]
+        elif raw.startswith("postgresql://"):
+            raw = "postgresql+asyncpg://" + raw[len("postgresql://") :]
+        if not raw.startswith(("postgresql+asyncpg://", "postgresql+psycopg://")):
             raise ValueError("database_url must use a PostgreSQL scheme")
         return SecretStr(raw)
 

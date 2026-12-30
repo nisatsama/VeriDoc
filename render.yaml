@@ -1,0 +1,150 @@
+# Render Blueprint for VeriDoc
+# Deploy via Render Dashboard -> New -> Blueprint -> connect GitHub repo.
+#
+# Architecture notes:
+# - Render Persistent Disks attach to ONE service only, so veridoc-api co-runs FastAPI
+#   (uvicorn) and the ARQ background worker inside one container via scripts/render_start.sh.
+#   Both share /app/data/storage (uploads) and /app/data/hf_cache (BGE model weights).
+# - PyTorch + BAAI/bge-small-en-v1.5 + API + worker typically require >= 1 GB RAM;
+#   veridoc-api therefore uses the `standard` plan (2 GB RAM) to avoid OOM kills.
+# - PostgreSQL 16 supports both `pgvector` and `pg_trgm` natively on Render;
+#   Alembic migrations enable both extensions automatically on startup.
+
+version: "1"
+
+databases:
+  - name: veridoc-db
+    databaseName: veridoc
+    user: veridoc
+    postgresMajorVersion: "16"
+    plan: basic-256mb
+    region: oregon
+
+services:
+  - type: keyvalue
+    name: veridoc-redis
+    plan: starter
+    region: oregon
+    maxmemoryPolicy: noeviction
+    ipAllowList: []
+
+  - type: web
+    name: veridoc-api
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    dockerCommand: sh /app/scripts/render_start.sh
+    plan: standard
+    region: oregon
+    healthCheckPath: /health/ready
+    disk:
+      name: veridoc-data
+      mountPath: /app/data
+      sizeGB: 10
+    envVars:
+      - key: APP_NAME
+        value: VeriDoc
+      - key: APP_ENV
+        value: production
+      - key: APP_DEBUG
+        value: "false"
+      - key: API_V1_PREFIX
+        value: /api/v1
+      - key: LOG_LEVEL
+        value: INFO
+      - key: LOG_FORMAT
+        value: json
+      - key: DATABASE_URL
+        fromDatabase:
+          name: veridoc-db
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: veridoc-redis
+          property: connectionString
+      - key: STORAGE_DIR
+        value: /app/data/storage
+      - key: HF_HOME
+        value: /app/data/hf_cache
+      - key: MAX_UPLOAD_SIZE_MB
+        value: "20"
+      - key: EMBEDDING_MODEL_NAME
+        value: BAAI/bge-small-en-v1.5
+      - key: EMBEDDING_DIMENSION
+        value: "384"
+      - key: EMBEDDING_BATCH_SIZE
+        value: "32"
+      - key: EMBEDDING_NORMALIZE
+        value: "true"
+      - key: EMBEDDING_QUERY_INSTRUCTION
+        value: "Represent this sentence for searching relevant passages: "
+      - key: CHUNK_SIZE_CHARS
+        value: "1000"
+      - key: CHUNK_OVERLAP_CHARS
+        value: "150"
+      - key: NLP_ENRICHMENT_ENABLED
+        value: "true"
+      - key: CACHE_ENABLED
+        value: "true"
+      - key: PGVECTOR_EF_SEARCH
+        value: "40"
+      - key: RERANKER_ENABLED
+        value: "false"
+      - key: LLM_PROVIDER
+        value: gemini
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-2.5-flash
+      - key: AUTH_ENABLED
+        value: "true"
+      - key: AUTH_API_KEYS
+        sync: false
+      - key: RATE_LIMIT_ENABLED
+        value: "true"
+      - key: RATE_LIMIT_REQUESTS_PER_MINUTE
+        value: "60"
+      - key: RATE_LIMIT_UPLOAD_REQUESTS_PER_MINUTE
+        value: "10"
+      - key: AUDIT_LOG_ENABLED
+        value: "true"
+      - key: METRICS_ENABLED
+        value: "true"
+      - key: METRICS_REQUIRE_AUTH
+        value: "true"
+      # Set to JSON array with your deployed frontend URL, e.g.:
+      # ["https://veridoc-frontend.onrender.com"]
+      - key: CORS_ORIGINS
+        sync: false
+
+  - type: web
+    name: veridoc-frontend
+    runtime: docker
+    dockerfilePath: ./frontend/Dockerfile
+    plan: starter
+    region: oregon
+    healthCheckPath: /_stcore/health
+    envVars:
+      - key: APP_NAME
+        value: VeriDoc
+      # Set to the deployed backend public URL, e.g.:
+      # https://veridoc-api.onrender.com
+      - key: BACKEND_BASE_URL
+        sync: false
+      - key: API_V1_PREFIX
+        value: /api/v1
+      # Must match a key configured in veridoc-api AUTH_API_KEYS
+      - key: VERIDOC_API_KEY
+        sync: false
+      - key: MAX_UPLOAD_SIZE_MB
+        value: "20"
+      - key: REQUEST_TIMEOUT_SECONDS
+        value: "35.0"
+      - key: UPLOAD_TIMEOUT_SECONDS
+        value: "60.0"
+      - key: STATUS_POLL_INTERVAL_SECONDS
+        value: "2.0"
+      - key: STATUS_POLL_MAX_CHECKS
+        value: "30"
+      - key: DEFAULT_TOP_K
+        value: "5"

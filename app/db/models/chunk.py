@@ -78,6 +78,12 @@ class DocumentChunk(Base):
         Index("ix_document_chunks_doc_page", "document_id", "page_number"),
         Index("ix_document_chunks_search_vector", "search_vector", postgresql_using="gin"),
         Index(
+            "ix_document_chunks_content_trgm",
+            "content",
+            postgresql_using="gin",
+            postgresql_ops={"content": "gin_trgm_ops"},
+        ),
+        Index(
             "ix_document_chunks_embedding_hnsw",
             "embedding",
             postgresql_using="hnsw",

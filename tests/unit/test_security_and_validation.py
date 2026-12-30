@@ -13,7 +13,7 @@ from app.api.v1.chat import _resolve_request_id
 from app.core.config import Settings
 from app.core.constants import AnswerStatus, ErrorCode, LLMProviderName, LogFormat
 from app.core.exceptions import EmbeddingError, LLMConfigurationError
-from app.core.logging import configure_logging
+from app.core.logging import JsonLogFormatter, configure_logging
 from app.llm.providers.gemini import GeminiLLMProvider
 from app.llm.providers.mock import MockLLMProvider
 from app.main import create_app
@@ -355,13 +355,18 @@ async def test_secret_and_content_redaction_in_logs_and_errors(
 
     @probe_app.get("/_test/leak-probe")
     async def _raise_secret() -> None:
-        raise RuntimeError(f"Crash leaking {fake_db_secret} and {fake_api_key}")
+        raise RuntimeError(f"Crash leaking password={fake_db_secret} and {fake_api_key}")
 
     with TestClient(probe_app, raise_server_exceptions=False) as client:
         resp = client.get("/_test/leak-probe")
         assert resp.status_code == 500
         assert fake_db_secret not in resp.text
         assert fake_api_key not in resp.text
+
+    formatter = JsonLogFormatter()
+    formatted_logs = "\n".join(formatter.format(rec) for rec in caplog.records)
+    assert fake_db_secret not in formatted_logs
+    assert fake_api_key not in formatted_logs
 
 
 @pytest.mark.unit

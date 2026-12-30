@@ -11,6 +11,7 @@ from app.core.config import Settings
 from app.core.constants import DocumentStatus, ErrorCode
 from app.core.exceptions import BadRequestError, NotFoundError
 from app.repositories.document_repository import DocumentRepository
+from app.retrieval.cache import RetrievalCache, deserialize_chunks
 from app.retrieval.fusion import reciprocal_rank_fusion
 from app.retrieval.models import (
     LexicalSearchHit,
@@ -65,6 +66,7 @@ class RetrievalResult:
     mode: RetrievalMode = RetrievalMode.HYBRID
     candidate_count: int = 0
     timings: RetrievalTimings = field(default_factory=RetrievalTimings)
+    cache_hit: bool = False
 
 
 def _supports_filters_kwarg(searcher: object) -> bool:
@@ -89,12 +91,14 @@ class RetrievalService:
         vector_searcher: VectorSearcherProtocol,
         settings: Settings,
         reranker: RerankerProtocol | None = None,
+        cache: RetrievalCache | None = None,
     ) -> None:
         self._document_repository = document_repository
         self._lexical_searcher = lexical_searcher
         self._vector_searcher = vector_searcher
         self._settings = settings
         self._reranker = reranker
+        self._cache = cache
 
     async def retrieve(
         self,
@@ -140,6 +144,33 @@ class RetrievalService:
 
         scoped_ids = await self._validate_document_scope(document_ids)
         active_filters = filters if (filters is not None and not filters.is_empty) else None
+
+        cache_key: str | None = None
+        if self._cache is not None:
+            cache_key = await self._cache.build_key(
+                query=cleaned_query,
+                document_ids=scoped_ids,
+                mode=resolved_mode,
+                top_k=resolved_top_k,
+                candidate_k=resolved_candidate_k,
+                rrf_k=self._settings.retrieval_rrf_k,
+                want_rerank=want_rerank,
+                filters=active_filters,
+            )
+            cached = await self._cache.get(cache_key)
+            if cached is not None:
+                total_ms = (time.perf_counter() - total_started) * 1000.0
+                return RetrievalResult(
+                    query=cleaned_query,
+                    chunks=deserialize_chunks(cached["chunks"]),
+                    lexical_hit_count=int(cached.get("lexical_hit_count", 0)),
+                    vector_hit_count=int(cached.get("vector_hit_count", 0)),
+                    reranked=bool(cached.get("reranked", False)),
+                    mode=resolved_mode,
+                    candidate_count=int(cached.get("candidate_count", 0)),
+                    timings=RetrievalTimings(total_ms=round(total_ms, 3)),
+                    cache_hit=True,
+                )
 
         lexical_hits: list[LexicalSearchHit] = []
         vector_hits: list[VectorSearchHit] = []
@@ -211,6 +242,16 @@ class RetrievalService:
             reranked = True
         else:
             final_chunks = fused_pool[:resolved_top_k]
+
+        if self._cache is not None and cache_key is not None:
+            await self._cache.set(
+                cache_key,
+                chunks=final_chunks,
+                lexical_hit_count=len(lexical_hits),
+                vector_hit_count=len(vector_hits),
+                reranked=reranked,
+                candidate_count=candidate_count,
+            )
 
         total_ms = (time.perf_counter() - total_started) * 1000.0
         return RetrievalResult(

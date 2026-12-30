@@ -5,6 +5,7 @@ from typing import Any
 
 from arq import cron
 
+from app.core.cache import RedisCacheBackend
 from app.core.config import get_settings
 from app.core.logging import configure_logging
 from app.db.session import create_async_engine_from_settings, create_session_factory
@@ -24,10 +25,12 @@ async def startup(ctx: dict[str, Any]) -> None:
     engine = create_async_engine_from_settings(settings)
     session_factory = create_session_factory(engine)
     pipeline = IngestionPipeline.from_settings(settings)
+    cache_backend = RedisCacheBackend(ctx["redis"]) if settings.cache_enabled else None
     service = IngestionService(
         session_factory=session_factory,
         pipeline=pipeline,
         settings=settings,
+        cache=cache_backend,
     )
 
     ctx["settings"] = settings

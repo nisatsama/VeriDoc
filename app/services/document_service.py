@@ -10,6 +10,7 @@ from uuid import UUID
 from fastapi import UploadFile
 from sqlalchemy.exc import IntegrityError
 
+from app.core.cache import CacheBackendProtocol
 from app.core.config import Settings
 from app.core.constants import (
     ALLOWED_DOCUMENT_CONTENT_TYPES,
@@ -276,10 +277,12 @@ class DocumentService:
         repository: DocumentRepository,
         settings: Settings,
         queue: IngestionQueueProtocol | None = None,
+        cache: CacheBackendProtocol | None = None,
     ) -> None:
         self._repository = repository
         self._settings = settings
         self._queue = queue
+        self._cache = cache
 
     async def upload_document(self, upload: UploadFile) -> DocumentUploadResponse:
         """Validate, stream to disk, deduplicate, persist QUEUED rows, and enqueue ingestion."""
@@ -466,6 +469,8 @@ class DocumentService:
 
         storage_key = doc.storage_path
         await self._repository.delete_document(doc)
+        if self._cache is not None:
+            await self._cache.bump_version()
 
         try:
             target_path = resolve_safe_storage_path(self._settings.storage_dir, storage_key)

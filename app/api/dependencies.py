@@ -7,14 +7,20 @@ from arq.connections import ArqRedis
 from fastapi import Depends, Request
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
+from app.core.cache import CacheBackendProtocol, RedisCacheBackend
 from app.core.config import Settings, get_settings
 from app.db.session import check_database_health
-from app.ingestion.embeddings import EmbeddingProvider, SentenceTransformerEmbedder
+from app.ingestion.embeddings import (
+    CachedQueryEmbedder,
+    EmbeddingProvider,
+    SentenceTransformerEmbedder,
+)
 from app.llm.provider import LLMProvider, build_llm_provider
 from app.repositories.chunk_repository import ChunkRepository
 from app.repositories.document_repository import DocumentRepository
 from app.repositories.evaluation_repository import EvaluationRepository
 from app.repositories.query_repository import QueryRepository
+from app.retrieval.cache import RetrievalCache
 from app.retrieval.keyword_search import PostgresLexicalSearcher
 from app.retrieval.reranker import CrossEncoderReranker, RerankerProtocol
 from app.retrieval.vector_search import PgVectorSearcher
@@ -77,14 +83,25 @@ def get_ingestion_queue(
     return ArqIngestionQueue(redis_pool)
 
 
+def get_cache_backend(
+    redis_pool: Annotated[ArqRedis | None, Depends(get_redis_pool)],
+    settings: Annotated[Settings, Depends(get_app_settings)],
+) -> CacheBackendProtocol | None:
+    """Provide RedisCacheBackend when caching is enabled and Redis is connected."""
+    if not settings.cache_enabled or redis_pool is None:
+        return None
+    return RedisCacheBackend(redis_pool)
+
+
 def get_document_service(
     session: Annotated[AsyncSession, Depends(get_db)],
     settings: Annotated[Settings, Depends(get_app_settings)],
     queue: Annotated[IngestionQueueProtocol | None, Depends(get_ingestion_queue)],
+    cache: Annotated[CacheBackendProtocol | None, Depends(get_cache_backend)],
 ) -> DocumentService:
-    """Construct a request-scoped DocumentService with repository, settings, and queue."""
+    """Construct a request-scoped DocumentService with repository, settings, queue, and cache."""
     repository = DocumentRepository(session=session)
-    return DocumentService(repository=repository, settings=settings, queue=queue)
+    return DocumentService(repository=repository, settings=settings, queue=queue, cache=cache)
 
 
 def get_embedder(
@@ -95,7 +112,15 @@ def get_embedder(
     cached: EmbeddingProvider | None = getattr(request.app.state, "embedder", None)
     if cached is not None:
         return cached
-    embedder = SentenceTransformerEmbedder.from_settings(settings)
+    base_embedder = SentenceTransformerEmbedder.from_settings(settings)
+    embedder: EmbeddingProvider = (
+        CachedQueryEmbedder(
+            base_embedder,
+            ttl_seconds=float(settings.embedding_cache_ttl_seconds),
+        )
+        if settings.cache_enabled
+        else base_embedder
+    )
     request.app.state.embedder = embedder
     return embedder
 
@@ -120,18 +145,29 @@ def get_retrieval_service(
     settings: Annotated[Settings, Depends(get_app_settings)],
     embedder: Annotated[EmbeddingProvider, Depends(get_embedder)],
     reranker: Annotated[RerankerProtocol | None, Depends(get_reranker)],
+    cache_backend: Annotated[CacheBackendProtocol | None, Depends(get_cache_backend)],
 ) -> RetrievalService:
-    """Construct a request-scoped RetrievalService using lexical + pgvector search."""
+    """Construct a request-scoped RetrievalService using lexical + pgvector search + cache."""
     doc_repo = DocumentRepository(session=session)
-    chunk_repo = ChunkRepository(session=session)
+    chunk_repo = ChunkRepository(
+        session=session,
+        embedding_dimension=settings.embedding_dimension,
+        ef_search=settings.pgvector_ef_search,
+    )
     lexical_searcher = PostgresLexicalSearcher(session=session)
     vector_searcher = PgVectorSearcher(chunk_repository=chunk_repo, embedder=embedder)
+    retrieval_cache = (
+        RetrievalCache(cache_backend, ttl_seconds=settings.retrieval_cache_ttl_seconds)
+        if cache_backend is not None
+        else None
+    )
     return RetrievalService(
         document_repository=doc_repo,
         lexical_searcher=lexical_searcher,
         vector_searcher=vector_searcher,
         settings=settings,
         reranker=reranker,
+        cache=retrieval_cache,
     )
 
 

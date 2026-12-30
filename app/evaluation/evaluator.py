@@ -133,9 +133,7 @@ class LexicalOverlapFaithfulnessEvaluator:
         if not evidence_joined.strip():
             return FaithfulnessResult(score=0.0, rationale="No evidence passages supplied.")
 
-        answer_tokens = {
-            tok for tok in _WORD_RE.findall(answer.lower()) if tok not in _STOPWORDS
-        }
+        answer_tokens = {tok for tok in _WORD_RE.findall(answer.lower()) if tok not in _STOPWORDS}
         evidence_tokens = {
             tok for tok in _WORD_RE.findall(evidence_joined.lower()) if tok not in _STOPWORDS
         }

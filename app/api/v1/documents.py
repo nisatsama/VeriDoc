@@ -16,6 +16,7 @@ from app.core.audit import emit_audit_event
 from app.core.auth import AuthenticatedPrincipal
 from app.core.config import Settings
 from app.core.constants import DocumentStatus
+from app.core.metrics import metrics
 from app.schemas.document import (
     DocumentListResponse,
     DocumentResponse,
@@ -51,6 +52,10 @@ async def upload_document(
         await service.upload_document(file, owner_id=owner_id)
         if owner_id is not None
         else await service.upload_document(file)
+    )
+    metrics.inc(
+        "veridoc_documents_uploaded_total",
+        help_text="Total accepted document uploads.",
     )
     emit_audit_event(
         "document.upload",

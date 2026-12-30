@@ -55,6 +55,8 @@ class Settings(BaseSettings):
     rate_limit_upload_requests_per_minute: Annotated[int, Field(ge=1, le=1000)] = 10
     rate_limit_fail_open: bool = Field(default=True)
     audit_log_enabled: bool = Field(default=True)
+    metrics_enabled: bool = Field(default=True)
+    metrics_require_auth: bool = Field(default=False)
 
     storage_dir: Path = Field(default=Path("storage"))
     max_upload_size_mb: Annotated[int, Field(ge=1, le=200)] = 20

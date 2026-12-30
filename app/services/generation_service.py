@@ -9,6 +9,7 @@ from typing import Any, Protocol
 from app.core.config import Settings
 from app.core.constants import AnswerStatus, QueryLogStatus
 from app.core.exceptions import VeriDocError
+from app.core.metrics import metrics
 from app.db.models.query_log import QueryLog
 from app.llm.context import select_and_order_context_chunks, trim_history_to_budget
 from app.llm.output_parser import StructuredLLMOutput, parse_llm_json_output
@@ -230,6 +231,11 @@ class GenerationService:
             )
         except VeriDocError as exc:
             latency_ms = max(0, int((time.perf_counter() - started) * 1000))
+            metrics.inc(
+                "veridoc_llm_requests_total",
+                labels={"provider": provider_name, "status": "failed"},
+                help_text="Total LLM generation requests by provider and outcome.",
+            )
             await self._record_failed_query_log_safely(
                 query_log_id=query_log_id,
                 request_id=resolved_request_id,
@@ -290,6 +296,32 @@ class GenerationService:
         ]
 
         latency_ms = max(0, int((time.perf_counter() - started) * 1000))
+        metrics.inc(
+            "veridoc_llm_requests_total",
+            labels={"provider": parsed.provider, "status": log_status.value.lower()},
+            help_text="Total LLM generation requests by provider and outcome.",
+        )
+        metrics.observe(
+            "veridoc_llm_duration_seconds",
+            latency_ms / 1000.0,
+            labels={"provider": parsed.provider},
+            help_text="End-to-end grounded generation latency in seconds.",
+        )
+        if token_usage is not None:
+            if token_usage.prompt_tokens:
+                metrics.inc(
+                    "veridoc_llm_tokens_total",
+                    labels={"provider": parsed.provider, "kind": "prompt"},
+                    amount=float(token_usage.prompt_tokens),
+                    help_text="Total LLM tokens consumed by provider and kind.",
+                )
+            if token_usage.completion_tokens:
+                metrics.inc(
+                    "veridoc_llm_tokens_total",
+                    labels={"provider": parsed.provider, "kind": "completion"},
+                    amount=float(token_usage.completion_tokens),
+                    help_text="Total LLM tokens consumed by provider and kind.",
+                )
         query_log = await self._persist_query_log(
             query_log_id=query_log_id,
             request_id=resolved_request_id,

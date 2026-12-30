@@ -10,6 +10,7 @@ from uuid import UUID
 from app.core.config import Settings
 from app.core.constants import DocumentStatus, ErrorCode
 from app.core.exceptions import BadRequestError, NotFoundError
+from app.core.metrics import metrics
 from app.repositories.document_repository import DocumentRepository
 from app.retrieval.cache import RetrievalCache, deserialize_chunks
 from app.retrieval.fusion import reciprocal_rank_fusion
@@ -163,6 +164,17 @@ class RetrievalService:
             cached = await self._cache.get(cache_key)
             if cached is not None:
                 total_ms = (time.perf_counter() - total_started) * 1000.0
+                metrics.inc(
+                    "veridoc_retrieval_requests_total",
+                    labels={"mode": resolved_mode.value, "cache_hit": "true"},
+                    help_text="Total retrieval requests executed by mode and cache outcome.",
+                )
+                metrics.observe(
+                    "veridoc_retrieval_duration_seconds",
+                    total_ms / 1000.0,
+                    labels={"mode": resolved_mode.value, "cache_hit": "true"},
+                    help_text="Retrieval latency in seconds.",
+                )
                 return RetrievalResult(
                     query=cleaned_query,
                     chunks=deserialize_chunks(cached["chunks"]),
@@ -253,6 +265,17 @@ class RetrievalService:
             )
 
         total_ms = (time.perf_counter() - total_started) * 1000.0
+        metrics.inc(
+            "veridoc_retrieval_requests_total",
+            labels={"mode": resolved_mode.value, "cache_hit": "false"},
+            help_text="Total retrieval requests executed by mode and cache outcome.",
+        )
+        metrics.observe(
+            "veridoc_retrieval_duration_seconds",
+            total_ms / 1000.0,
+            labels={"mode": resolved_mode.value, "cache_hit": "false"},
+            help_text="Retrieval latency in seconds.",
+        )
         return RetrievalResult(
             query=cleaned_query,
             chunks=final_chunks,

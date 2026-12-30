@@ -13,8 +13,8 @@ This file governs all human and coding-agent sessions working in the **VeriDoc**
   - **Phase 3 — ML & Retrieval Intelligence** (`feat/ml-retrieval-intelligence`) — *Merged (`d02af15`)*
   - **Phase 4 — Advanced GenAI & RAG** (`feat/advanced-rag-generation`) — *Merged (`803d8a4`)*
   - **Phase 5 — Performance & Scalability** (`feat/performance-scalability`) — *Merged (`c469833`)*
-  - **Phase 6 — Security & Production Readiness** (`feat/security-production-readiness`) — *Active*
-  - **Phase 7 — Deployment & Observability** (`feat/deployment-observability`)
+  - **Phase 6 — Security & Production Readiness** (`feat/security-production-readiness`) — *Merged (`35c58c7`)*
+  - **Phase 7 — Deployment & Observability** (`feat/deployment-observability`) — *Active*
 - **CRITICAL RULE**: **Do NOT start the next phase without explicit human approval.** Never combine multiple phases in one branch/PR, and never invent or claim completed features, test results, or benchmark scores.
 
 ---

@@ -3,9 +3,9 @@
 **AI-Powered Document Intelligence & Trustworthy Retrieval-Augmented Generation (RAG) Platform**
 
 > [!NOTE]
-> **Project Status**: Milestone 11 (Testing, Security & Documentation Hardening) is complete; verified M0–M11 deliverables, tests, and CI workflows are recorded in [docs/PROGRESS.md](docs/PROGRESS.md) and [docs/TESTING.md](docs/TESTING.md).
+> **Project Status**: Milestones 0–11 and Engineering Roadmap Phases 1–7 are implemented (Phase 7 pending PR review). See [docs/PROGRESS.md](docs/PROGRESS.md), [docs/SECURITY.md](docs/SECURITY.md), and [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
-VeriDoc is an asynchronous, citation-enforced document intelligence platform that combines PostgreSQL full-text search, `pgvector` semantic retrieval, Reciprocal Rank Fusion (RRF), structured LLM generation, deterministic citation verification, evidence-based abstention, and automated evaluation to answer questions reliably from uploaded PDF documents.
+VeriDoc is an asynchronous, citation-enforced document intelligence platform that combines multi-format ingestion (PDF, DOCX, TXT) with lightweight NLP enrichment, PostgreSQL full-text search + `pg_trgm`, `pgvector` semantic retrieval, Reciprocal Rank Fusion (RRF), optional cross-encoder reranking, token-budgeted structured LLM generation, deterministic citation verification, evidence-based abstention, Redis caching, configurable API-key multi-tenant isolation, Prometheus-compatible metrics, and automated evaluation.
 
 ---
 
@@ -51,6 +51,11 @@ Detailed architectural specifications:
 - [Engineering Decisions](docs/DECISIONS.md)
 - [Development Roadmap](docs/DEVELOPMENT_ROADMAP.md)
 - [Testing Guide](docs/TESTING.md)
+- [Retrieval Intelligence & Evaluation](docs/RETRIEVAL.md)
+- [RAG Pipeline & Generation](docs/RAG_PIPELINE.md)
+- [Performance & Caching](docs/PERFORMANCE.md)
+- [Security & Production Readiness](docs/SECURITY.md)
+- [Deployment & Observability](docs/DEPLOYMENT.md)
 - [Progress Log](docs/PROGRESS.md)
 
 ---
@@ -135,10 +140,11 @@ docker compose up --build
 
 ---
 
-## Current Known Limitations (Design Baseline)
+## Current Known Limitations
 
-- Single-workspace / public-demo authorization model in the initial release (no multi-tenant user accounts or per-user ACLs; Streamlit adds no fake frontend-only auth).
-- Persistent cross-reload Q&A chat history endpoint (`GET /api/v1/chat/history`) is not yet implemented on the backend; conversation turns in **Ask Documents** are session-scoped.
-- English-focused text search configuration (`english` + exact token handling considerations documented in [docs/DECISIONS.md](docs/DECISIONS.md)).
-- PDF-only ingestion in the initial release (text-based PDFs via PyMuPDF; OCR for scanned image-only PDFs is out of initial scope and flagged as unreadable/empty).
-- Deterministic citation verification validates provenance and quoted text, **not** logical entailment; semantic faithfulness requires separate evaluation (Milestone 9).
+- Optional API-key auth (`AUTH_ENABLED=true`) provides service/tenant namespace isolation, not interactive user accounts, JWT/OIDC, or RBAC.
+- TLS termination, managed secret stores, and distributed tracing (OTLP) are external to this repository; no live cloud deployment has been executed or verified.
+- Evaluation runs (`/api/v1/evaluations/results`) are shared-read rather than tenant-scoped.
+- Scanned image-only PDFs (OCR) remain out of scope and are flagged as empty/unreadable.
+- Metrics at `GET /metrics` are in-process per API worker; multi-worker setups should scrape each replica.
+- Deterministic citation verification validates provenance and quoted text, **not** logical entailment; semantic faithfulness is evaluated separately (`evals/`).

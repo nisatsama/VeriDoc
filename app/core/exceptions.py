@@ -8,6 +8,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from app.core.constants import ErrorCode
+from app.core.metrics import metrics
 from app.core.middleware import REQUEST_ID_HEADER, resolve_request_id
 from app.schemas.common import ErrorDetail, ErrorResponse
 
@@ -397,6 +398,11 @@ def _error_json_response(
 async def veridoc_exception_handler(request: Request, exc: VeriDocError) -> JSONResponse:
     """Handle domain exceptions with structured logging and standardized JSON output."""
     request_id = _resolve_error_request_id(request)
+    metrics.inc(
+        "veridoc_errors_total",
+        labels={"code": str(exc.code)},
+        help_text="Total handled domain exceptions by error code.",
+    )
     logger.warning(
         "Handled domain exception",
         extra={

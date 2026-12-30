@@ -44,6 +44,17 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     try:
         yield
     finally:
+        llm_provider = getattr(app.state, "llm_provider", None)
+        if llm_provider is not None:
+            aclose = getattr(llm_provider, "aclose", None)
+            if callable(aclose):
+                try:
+                    await aclose()
+                except Exception as exc:
+                    logger.warning(
+                        "Failed to close cached LLM provider during shutdown",
+                        extra={"error_type": type(exc).__name__},
+                    )
         if redis_pool is not None:
             await redis_pool.aclose()
         await engine.dispose()

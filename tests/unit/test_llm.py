@@ -486,3 +486,64 @@ async def test_generation_service_success_empty_retrieval_and_failure_logging() 
     with pytest.raises(RuntimeError, match="Simulated database write failure"):
         await failing_service.answer_question(ChatQueryRequest(question="When do backups run?"))
     assert failing_repo.rollback_called is True
+
+
+@pytest.mark.unit
+async def test_gemini_provider_reuses_cached_client_and_closes_owned_client() -> None:
+    """Owned google-genai clients are constructed once and closed on aclose()."""
+    created_count = 0
+    closed_count = 0
+
+    class _ClosableFakeAio:
+        def __init__(self, handler: Any) -> None:
+            self.models = _FakeAsyncModels(handler)
+
+        async def aclose(self) -> None:
+            nonlocal closed_count
+            closed_count += 1
+
+    class _ClosableFakeClient:
+        def __init__(self, handler: Any) -> None:
+            self.aio = _ClosableFakeAio(handler)
+
+    async def _ok_handler(**_: Any) -> _FakeGenAIResponse:
+        return _FakeGenAIResponse('{"status": "INSUFFICIENT_EVIDENCE"}')
+
+    def _factory(api_key: str, timeout_seconds: float) -> _ClosableFakeClient:
+        nonlocal created_count
+        assert api_key == "pooled-key"
+        assert timeout_seconds == 15.0
+        created_count += 1
+        return _ClosableFakeClient(_ok_handler)
+
+    provider = GeminiLLMProvider(
+        api_key=SecretStr("pooled-key"),
+        default_timeout_seconds=15.0,
+        client_factory=_factory,
+    )
+    req = LLMRequest(
+        system_instruction="sys",
+        user_prompt="user",
+        temperature=0.0,
+        max_output_tokens=128,
+        timeout_seconds=5.0,
+    )
+    await provider.generate(req)
+    await provider.generate(req)
+    assert created_count == 1
+    assert closed_count == 0
+
+    await provider.aclose()
+    assert closed_count == 1
+    # Calling aclose() again is idempotent.
+    await provider.aclose()
+    assert closed_count == 1
+
+    # Injected external clients must not be closed by provider.aclose().
+    external_client = _ClosableFakeClient(_ok_handler)
+    borrowed_provider = GeminiLLMProvider(
+        api_key=SecretStr("pooled-key"),
+        client=external_client,
+    )
+    await borrowed_provider.aclose()
+    assert closed_count == 1

@@ -13,7 +13,11 @@ from app.api.v1.router import api_router
 from app.core.config import Settings, get_settings
 from app.core.exceptions import register_exception_handlers
 from app.core.logging import configure_logging
-from app.core.middleware import RequestIDMiddleware, SecurityHeadersMiddleware
+from app.core.middleware import (
+    RequestIDMiddleware,
+    RequestMetricsMiddleware,
+    SecurityHeadersMiddleware,
+)
 from app.db.session import create_async_engine_from_settings, create_session_factory
 from app.workers.queue import create_redis_pool
 
@@ -90,6 +94,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         expose_headers=["X-Request-ID"],
     )
     application.add_middleware(SecurityHeadersMiddleware)
+    application.add_middleware(RequestMetricsMiddleware)
     application.add_middleware(RequestIDMiddleware)
 
     register_exception_handlers(application)

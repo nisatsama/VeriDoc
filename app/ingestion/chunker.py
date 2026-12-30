@@ -4,10 +4,11 @@ import re
 from dataclasses import dataclass
 from uuid import UUID
 
+from app.ingestion.models import ParsedSection
 from app.ingestion.pdf_parser import ParsedDocument
+from app.nlp.segmentation import split_sentences
 
 _PARAGRAPH_SPLIT_RE = re.compile(r"\n\s*\n")
-_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+")
 _WORD_SPLIT_RE = re.compile(r"\s+")
 
 
@@ -20,6 +21,8 @@ class DocumentChunkData:
     content: str
     token_count: int
     document_id: UUID | None = None
+    section_title: str | None = None
+    section_level: int | None = None
 
 
 def estimate_token_count(text: str) -> int:
@@ -95,9 +98,14 @@ class StructureAwareChunker:
         chunks: list[DocumentChunkData] = []
         next_index = 0
 
+        active_section: ParsedSection | None = None
         for page in parsed_doc.pages:
+            page_sections = page.sections
             page_chunks = self._chunk_page_text(page.text)
             for content in page_chunks:
+                matched = self._match_section(content, page_sections)
+                if matched is not None:
+                    active_section = matched
                 chunks.append(
                     DocumentChunkData(
                         chunk_index=next_index,
@@ -105,11 +113,28 @@ class StructureAwareChunker:
                         content=content,
                         token_count=estimate_token_count(content),
                         document_id=document_id,
+                        section_title=active_section.title if active_section else None,
+                        section_level=active_section.level if active_section else None,
                     )
                 )
                 next_index += 1
 
         return chunks
+
+    @staticmethod
+    def _match_section(
+        content: str,
+        page_sections: tuple[ParsedSection, ...],
+    ) -> ParsedSection | None:
+        """Return the last known section heading appearing in this chunk."""
+        if not page_sections:
+            return None
+        lowered = content.lower()
+        matched: ParsedSection | None = None
+        for section in page_sections:
+            if section.title.lower() in lowered:
+                matched = section
+        return matched
 
     def _chunk_page_text(self, text: str) -> list[str]:
         """Split a single page's text into structure-aware overlapping chunks."""
@@ -151,9 +176,9 @@ class StructureAwareChunker:
         if len(block) <= self.chunk_size:
             return [block]
 
-        levels: tuple[tuple[re.Pattern[str], str], ...] = (
+        levels: tuple[tuple[re.Pattern[str] | str, str], ...] = (
             (re.compile(r"\n"), "\n"),
-            (_SENTENCE_SPLIT_RE, " "),
+            ("sentence", " "),
             (_WORD_SPLIT_RE, " "),
         )
         return self._split_recursive(block, levels=levels)
@@ -162,7 +187,7 @@ class StructureAwareChunker:
         self,
         text: str,
         *,
-        levels: tuple[tuple[re.Pattern[str], str], ...],
+        levels: tuple[tuple[re.Pattern[str] | str, str], ...],
     ) -> list[str]:
         """Split text using progressively finer separators until all pieces fit chunk_size."""
         if len(text) <= self.chunk_size:
@@ -172,7 +197,11 @@ class StructureAwareChunker:
             return [text[i : i + self.chunk_size] for i in range(0, len(text), self.chunk_size)]
 
         pattern, joiner = levels[0]
-        parts = [part.strip() for part in pattern.split(text) if part.strip()]
+        if pattern == "sentence":
+            parts = [part.strip() for part in split_sentences(text) if part.strip()]
+        else:
+            assert isinstance(pattern, re.Pattern)
+            parts = [part.strip() for part in pattern.split(text) if part.strip()]
 
         # If separator did not divide the text, move directly to the next finer level.
         if len(parts) <= 1:

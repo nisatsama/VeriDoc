@@ -1,5 +1,6 @@
 """Grounded answer generation service with citation verification and abstention."""
 
+import inspect
 import logging
 import time
 import uuid
@@ -9,11 +10,12 @@ from app.core.config import Settings
 from app.core.constants import AnswerStatus, QueryLogStatus
 from app.core.exceptions import VeriDocError
 from app.db.models.query_log import QueryLog
+from app.llm.context import select_and_order_context_chunks, trim_history_to_budget
 from app.llm.output_parser import StructuredLLMOutput, parse_llm_json_output
 from app.llm.prompts import build_grounded_prompt
 from app.llm.provider import LLMProvider, LLMRequest, TokenUsage
 from app.repositories.query_repository import QueryRepository
-from app.retrieval.models import RetrievedChunk
+from app.retrieval.models import RetrievalFilters, RetrievedChunk
 from app.schemas.chat import (
     ChatQueryRequest,
     ChatQueryResponse,
@@ -79,21 +81,50 @@ class GenerationService:
         request_id: str | None = None,
         query_log_id: uuid.UUID | None = None,
     ) -> ChatQueryResponse:
-        """Retrieve evidence, generate answer, verify citations, evaluate sufficiency, and log."""
+        """Retrieve evidence, budget context, generate, verify citations, abstain, and log."""
         started = time.perf_counter()
         resolved_request_id = (request_id or uuid.uuid4().hex)[:64]
 
-        retrieval_result = await self._retrieval_service.retrieve(
-            request.question,
-            document_ids=request.document_ids,
-            top_k=request.top_k,
-            use_reranker=request.use_reranker,
+        raw_history = await self._load_conversation_history(request.conversation_id)
+        trimmed_history = trim_history_to_budget(
+            raw_history,
+            max_turns=self._settings.rag_max_history_turns,
+            token_budget=self._settings.rag_history_token_budget,
         )
 
-        scoped_doc_ids = [str(doc_id) for doc_id in (request.document_ids or [])]
-        retrieved_chunk_ids = [str(chunk.chunk_id) for chunk in retrieval_result.chunks]
+        filters = RetrievalFilters.from_sequences(
+            categories=request.categories,
+            source_formats=request.source_formats,
+            languages=request.languages,
+            section_query=request.section_query,
+        )
+        retrieve_kwargs: dict[str, Any] = {
+            "document_ids": request.document_ids,
+            "top_k": request.top_k,
+            "use_reranker": request.use_reranker,
+        }
+        if request.retrieval_mode is not None and _accepts_kwarg(
+            self._retrieval_service.retrieve, "mode"
+        ):
+            retrieve_kwargs["mode"] = request.retrieval_mode
+        if not filters.is_empty and _accepts_kwarg(self._retrieval_service.retrieve, "filters"):
+            retrieve_kwargs["filters"] = filters
 
-        if not retrieval_result.chunks:
+        retrieval_result = await self._retrieval_service.retrieve(
+            request.question,
+            **retrieve_kwargs,
+        )
+
+        context_selection = select_and_order_context_chunks(
+            retrieval_result.chunks,
+            token_budget=self._settings.rag_context_token_budget,
+        )
+        selected_chunks = list(context_selection.selected_chunks)
+
+        scoped_doc_ids = [str(doc_id) for doc_id in (request.document_ids or [])]
+        retrieved_chunk_ids = [str(chunk.chunk_id) for chunk in selected_chunks]
+
+        if not selected_chunks:
             empty_report = await self._citation_service.verify_citations(
                 (),
                 retrieved_chunks=(),
@@ -123,6 +154,7 @@ class GenerationService:
             query_log = await self._persist_query_log(
                 query_log_id=query_log_id,
                 request_id=resolved_request_id,
+                conversation_id=request.conversation_id,
                 question=request.question,
                 document_ids=scoped_doc_ids,
                 retrieved_chunk_ids=retrieved_chunk_ids,
@@ -140,6 +172,7 @@ class GenerationService:
             return self._build_response(
                 query_log_id=query_log.id,
                 request_id=resolved_request_id,
+                conversation_id=request.conversation_id,
                 question=request.question,
                 status=AnswerStatus.INSUFFICIENT_EVIDENCE,
                 answer=empty_answer,
@@ -153,11 +186,16 @@ class GenerationService:
                 latency_ms=latency_ms,
                 token_usage=token_usage,
                 retrieval_result=retrieval_result,
+                evidence_chunks=selected_chunks,
+                context_tokens_used=context_selection.used_tokens,
+                context_chunks_dropped=len(context_selection.dropped_chunks),
+                history_turns_used=len(trimmed_history),
             )
 
         built_prompt = build_grounded_prompt(
             question=request.question,
-            chunks=retrieval_result.chunks,
+            chunks=selected_chunks,
+            history=trimmed_history,
         )
         llm_request = LLMRequest(
             system_instruction=built_prompt.system_instruction,
@@ -188,6 +226,7 @@ class GenerationService:
             await self._record_failed_query_log_safely(
                 query_log_id=query_log_id,
                 request_id=resolved_request_id,
+                conversation_id=request.conversation_id,
                 question=request.question,
                 document_ids=scoped_doc_ids,
                 retrieved_chunk_ids=retrieved_chunk_ids,
@@ -201,12 +240,12 @@ class GenerationService:
 
         verification_report = await self._citation_service.verify_citations(
             parsed.output.evidence_references,
-            retrieved_chunks=retrieval_result.chunks,
+            retrieved_chunks=selected_chunks,
             scoped_document_ids=request.document_ids,
         )
         decision = self._sufficiency_evaluator.evaluate(
             question=request.question,
-            retrieved_chunks=retrieval_result.chunks,
+            retrieved_chunks=selected_chunks,
             llm_output=parsed.output,
             verification_report=verification_report,
         )
@@ -246,6 +285,7 @@ class GenerationService:
         query_log = await self._persist_query_log(
             query_log_id=query_log_id,
             request_id=resolved_request_id,
+            conversation_id=request.conversation_id,
             question=request.question,
             document_ids=scoped_doc_ids,
             retrieved_chunk_ids=retrieved_chunk_ids,
@@ -266,12 +306,16 @@ class GenerationService:
             extra={
                 "request_id": resolved_request_id,
                 "query_id": str(query_log.id),
+                "conversation_id": request.conversation_id,
                 "provider": parsed.provider,
                 "model": parsed.model,
                 "status": decision.status.value,
                 "abstained": decision.abstained,
                 "triggered_rules": [rule.value for rule in decision.triggered_rules],
-                "retrieved_chunk_count": len(retrieval_result.chunks),
+                "retrieved_chunk_count": len(selected_chunks),
+                "context_chunks_dropped": len(context_selection.dropped_chunks),
+                "context_tokens_used": context_selection.used_tokens,
+                "history_turns_used": len(trimmed_history),
                 "verified_citation_count": len(final_citations),
                 "invalid_citation_count": verification_report.invalid_count,
                 "latency_ms": latency_ms,
@@ -284,6 +328,7 @@ class GenerationService:
         return self._build_response(
             query_log_id=query_log.id,
             request_id=resolved_request_id,
+            conversation_id=request.conversation_id,
             question=request.question,
             status=decision.status,
             answer=final_answer,
@@ -297,13 +342,33 @@ class GenerationService:
             latency_ms=latency_ms,
             token_usage=token_usage or TokenUsage(model=parsed.model),
             retrieval_result=retrieval_result,
+            evidence_chunks=selected_chunks,
+            context_tokens_used=context_selection.used_tokens,
+            context_chunks_dropped=len(context_selection.dropped_chunks),
+            history_turns_used=len(trimmed_history),
+            supporting_facts=parsed.output.supporting_facts or [],
+            contradictions_noted=parsed.output.contradictions_noted or [],
         )
+
+    async def _load_conversation_history(
+        self,
+        conversation_id: str | None,
+    ) -> list[tuple[str, str]]:
+        """Load bounded prior Q&A turns safely when conversation_id is supplied."""
+        if not conversation_id or self._settings.rag_max_history_turns <= 0:
+            return []
+        loader = getattr(self._query_repository, "list_by_conversation", None)
+        if not callable(loader):
+            return []
+        rows = await loader(conversation_id, limit=self._settings.rag_max_history_turns)
+        return [(row.question, row.answer) for row in rows if row.question and row.answer]
 
     async def _persist_query_log(
         self,
         *,
         query_log_id: uuid.UUID | None = None,
         request_id: str,
+        conversation_id: str | None = None,
         question: str,
         document_ids: list[str],
         retrieved_chunk_ids: list[str],
@@ -322,6 +387,7 @@ class GenerationService:
         record = QueryLog(
             id=query_log_id or uuid.uuid4(),
             request_id=request_id,
+            conversation_id=conversation_id,
             question=question,
             document_ids=document_ids,
             retrieved_chunk_ids=retrieved_chunk_ids,
@@ -356,6 +422,7 @@ class GenerationService:
         *,
         query_log_id: uuid.UUID | None = None,
         request_id: str,
+        conversation_id: str | None = None,
         question: str,
         document_ids: list[str],
         retrieved_chunk_ids: list[str],
@@ -381,6 +448,7 @@ class GenerationService:
             await self._persist_query_log(
                 query_log_id=query_log_id,
                 request_id=request_id,
+                conversation_id=conversation_id,
                 question=question,
                 document_ids=document_ids,
                 retrieved_chunk_ids=retrieved_chunk_ids,
@@ -416,6 +484,7 @@ class GenerationService:
         *,
         query_log_id: uuid.UUID,
         request_id: str,
+        conversation_id: str | None = None,
         question: str,
         status: AnswerStatus,
         answer: str,
@@ -429,6 +498,12 @@ class GenerationService:
         latency_ms: int,
         token_usage: TokenUsage,
         retrieval_result: RetrievalResult,
+        evidence_chunks: list[RetrievedChunk] | None = None,
+        context_tokens_used: int | None = None,
+        context_chunks_dropped: int = 0,
+        history_turns_used: int = 0,
+        supporting_facts: list[str] | None = None,
+        contradictions_noted: list[str] | None = None,
     ) -> ChatQueryResponse:
         verified_payload = [
             VerifiedCitationResponse(
@@ -450,6 +525,9 @@ class GenerationService:
             )
             for cit in verified_citations
         ]
+        chunks_to_return = (
+            evidence_chunks if evidence_chunks is not None else retrieval_result.chunks
+        )
         return ChatQueryResponse(
             query_id=query_log_id,
             question=question,
@@ -460,7 +538,7 @@ class GenerationService:
             abstention_reason=abstention_reason,
             citations=verified_payload,
             evidence_references=reference_payload,
-            evidence=[self._to_evidence_chunk(chunk) for chunk in retrieval_result.chunks],
+            evidence=[self._to_evidence_chunk(chunk) for chunk in chunks_to_return],
             metadata=GenerationMetadataResponse(
                 request_id=request_id,
                 provider=provider,
@@ -471,5 +549,22 @@ class GenerationService:
                 lexical_hit_count=retrieval_result.lexical_hit_count,
                 vector_hit_count=retrieval_result.vector_hit_count,
                 reranked=retrieval_result.reranked,
+                conversation_id=conversation_id,
+                context_tokens_used=context_tokens_used,
+                context_chunks_dropped=context_chunks_dropped,
+                history_turns_used=history_turns_used,
+                supporting_facts=supporting_facts or [],
+                contradictions_noted=contradictions_noted or [],
             ),
         )
+
+
+def _accepts_kwarg(fn: Any, kwarg_name: str) -> bool:
+    """Avoid forwarding optional Phase 3/4 kwargs to legacy test stub signatures."""
+    try:
+        sig = inspect.signature(fn)
+    except (TypeError, ValueError):
+        return False
+    return kwarg_name in sig.parameters or any(
+        p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+    )

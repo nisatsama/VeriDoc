@@ -36,6 +36,7 @@ class Settings(BaseSettings):
     db_echo: bool = Field(default=False)
     db_pool_size: Annotated[int, Field(ge=1, le=100)] = 5
     db_max_overflow: Annotated[int, Field(ge=0, le=100)] = 10
+    db_pool_recycle_seconds: Annotated[int, Field(ge=60, le=86400)] = 1800
     db_connect_timeout_seconds: Annotated[float, Field(gt=0.0, le=60.0)] = 5.0
 
     cors_origins: list[str] = Field(default_factory=lambda: ["http://localhost:8501"])
@@ -68,6 +69,10 @@ class Settings(BaseSettings):
     retrieval_top_k: Annotated[int, Field(ge=1, le=50)] = 5
     retrieval_candidate_k: Annotated[int, Field(ge=1, le=100)] = 20
     retrieval_rrf_k: Annotated[int, Field(ge=1, le=1000)] = 60
+    pgvector_ef_search: Annotated[int, Field(ge=1, le=1000)] = 40
+    cache_enabled: bool = Field(default=True)
+    retrieval_cache_ttl_seconds: Annotated[int, Field(ge=1, le=86400)] = 300
+    embedding_cache_ttl_seconds: Annotated[int, Field(ge=1, le=604800)] = 3600
     reranker_enabled: bool = Field(default=False)
     reranker_model_name: str = Field(
         default="cross-encoder/ms-marco-MiniLM-L-6-v2",

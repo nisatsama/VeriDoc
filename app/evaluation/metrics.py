@@ -68,6 +68,7 @@ class CaseRetrievalMetrics(BaseModel):
     precision_at_k: float | None = None
     mrr_at_k: float | None = None
     ndcg_at_k: float | None = None
+    hit_rate_at_k: float | None = None
     relevant_anchor_count: int = Field(ge=0)
     matched_anchor_ids: list[str] = Field(default_factory=list)
     retrieved_count: int = Field(ge=0)
@@ -107,6 +108,7 @@ def compute_case_retrieval_metrics(
             precision_at_k=None,
             mrr_at_k=None,
             ndcg_at_k=None,
+            hit_rate_at_k=None,
             relevant_anchor_count=0,
             matched_anchor_ids=[],
             retrieved_count=len(deduped),
@@ -149,12 +151,14 @@ def compute_case_retrieval_metrics(
     precision = relevant_slot_count / k
     mrr = (1.0 / first_relevant_rank) if first_relevant_rank is not None else 0.0
     ndcg = (dcg / idcg) if idcg > 0.0 else 0.0
+    hit_rate = 1.0 if first_relevant_rank is not None else 0.0
 
     return CaseRetrievalMetrics(
         recall_at_k=round(recall, 6),
         precision_at_k=round(precision, 6),
         mrr_at_k=round(mrr, 6),
         ndcg_at_k=round(min(ndcg, 1.0), 6),
+        hit_rate_at_k=hit_rate,
         relevant_anchor_count=len(relevant_anchors),
         matched_anchor_ids=matched_anchor_ids_ordered,
         retrieved_count=len(deduped),
@@ -170,12 +174,20 @@ class RetrievalModeSummary(BaseModel):
     precision_at_k: float | None = None
     mrr_at_k: float | None = None
     ndcg_at_k: float | None = None
+    hit_rate_at_k: float | None = None
+    mean_latency_ms: float | None = None
+    p95_latency_ms: float | None = None
+    mean_rerank_latency_ms: float | None = None
+    mean_candidate_count: float | None = None
 
 
 def aggregate_retrieval_mode(
     case_metrics: Sequence[CaseRetrievalMetrics],
     *,
     k: int,
+    latencies_ms: Sequence[float] | None = None,
+    rerank_latencies_ms: Sequence[float] | None = None,
+    candidate_counts: Sequence[int] | None = None,
 ) -> RetrievalModeSummary:
     """Compute macro-averaged IR metrics excluding cases with zero relevant anchors."""
     eligible = [m for m in case_metrics if m.relevant_anchor_count > 0]
@@ -183,6 +195,30 @@ def aggregate_retrieval_mode(
         return RetrievalModeSummary(top_k=k, eligible_cases=0)
 
     count = len(eligible)
+    mean_lat = (
+        round(sum(latencies_ms) / len(latencies_ms), 3) if latencies_ms else None
+    )
+    p95_lat: float | None = None
+    if latencies_ms:
+        sorted_lat = sorted(latencies_ms)
+        idx = (len(sorted_lat) - 1) * 0.95
+        lo = math.floor(idx)
+        hi = math.ceil(idx)
+        w = idx - lo
+        p95_lat = round(
+            float(sorted_lat[lo]) * (1.0 - w) + float(sorted_lat[hi]) * w,
+            3,
+        )
+    mean_rerank = (
+        round(sum(rerank_latencies_ms) / len(rerank_latencies_ms), 3)
+        if rerank_latencies_ms
+        else None
+    )
+    mean_candidates = (
+        round(sum(candidate_counts) / len(candidate_counts), 2)
+        if candidate_counts
+        else None
+    )
     return RetrievalModeSummary(
         top_k=k,
         eligible_cases=count,
@@ -190,6 +226,20 @@ def aggregate_retrieval_mode(
         precision_at_k=round(sum(m.precision_at_k or 0.0 for m in eligible) / count, 6),
         mrr_at_k=round(sum(m.mrr_at_k or 0.0 for m in eligible) / count, 6),
         ndcg_at_k=round(sum(m.ndcg_at_k or 0.0 for m in eligible) / count, 6),
+        hit_rate_at_k=round(
+            sum(
+                m.hit_rate_at_k
+                if m.hit_rate_at_k is not None
+                else (1.0 if (m.mrr_at_k or 0.0) > 0.0 else 0.0)
+                for m in eligible
+            )
+            / count,
+            6,
+        ),
+        mean_latency_ms=mean_lat,
+        p95_latency_ms=p95_lat,
+        mean_rerank_latency_ms=mean_rerank,
+        mean_candidate_count=mean_candidates,
     )
 
 

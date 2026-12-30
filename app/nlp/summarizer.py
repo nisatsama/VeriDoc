@@ -22,7 +22,9 @@ class SummarizerProtocol(Protocol):
         """Return a grounded summary preserving source facts."""
 
 
-def _pagerank_scores(similarity: np.ndarray, *, damping: float = 0.85, iters: int = 30) -> np.ndarray:
+def _pagerank_scores(
+    similarity: np.ndarray, *, damping: float = 0.85, iters: int = 30
+) -> np.ndarray:
     """Run deterministic power-iteration PageRank over a sentence similarity graph."""
     n = similarity.shape[0]
     if n == 0:

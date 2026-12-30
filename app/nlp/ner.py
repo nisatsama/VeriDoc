@@ -55,7 +55,9 @@ _ENTITY_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "ORGANIZATION",
         re.compile(
-            r"\b(?:[A-Z][A-Za-z0-9&'-]*\s+){1,4}(?:Inc\.|Corp\.|LLC|Ltd\.|GmbH|PLC|University|Institute)\b"
+            r"\b(?:[A-Z][A-Za-z0-9&'-]*\s+){1,4}"
+            r"(?:Inc\.|Corp\.|LLC|Ltd\.|GmbH|PLC|University|Institute)"
+            r"(?=$|[\s,;:!?)])"
         ),
     ),
     (

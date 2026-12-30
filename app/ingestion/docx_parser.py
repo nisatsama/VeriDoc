@@ -91,9 +91,7 @@ class DocxParser:
                 style_name = item.style.name if item.style is not None else None
                 level = _heading_level_from_style(style_name)
                 if level is not None:
-                    sections.append(
-                        ParsedSection(title=text[:255], level=level, page_number=1)
-                    )
+                    sections.append(ParsedSection(title=text[:255], level=level, page_number=1))
                 blocks.append(text)
             else:
                 rows: list[tuple[str, ...]] = []
@@ -116,11 +114,7 @@ class DocxParser:
         title = (props.title or "").strip() or (sections[0].title if sections else None)
         author = (props.author or "").strip() or None
         subject = (props.subject or "").strip() or None
-        keywords_raw = tuple(
-            k.strip()
-            for k in (props.keywords or "").split(",")
-            if k.strip()
-        )
+        keywords_raw = tuple(k.strip() for k in (props.keywords or "").split(",") if k.strip())
         metadata = DocumentMetadata(
             source_format="docx",
             title=title[:255] if title else None,

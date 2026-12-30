@@ -74,7 +74,9 @@ class TfidfKeyphraseExtractor:
             # Mild boost favors informative multi-word phrases over bare unigrams.
             adjusted_score = score * (1.15 if " " in phrase else 1.0)
             # Suppress redundant unigrams already contained in a higher-ranked bigram.
-            if " " not in phrase and any(phrase in existing.split() for existing in selected_phrases):
+            if " " not in phrase and any(
+                phrase in existing.split() for existing in selected_phrases
+            ):
                 continue
 
             selected_phrases.append(phrase)

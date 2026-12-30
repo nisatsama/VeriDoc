@@ -1,9 +1,10 @@
-"""Optional cross-encoder reranker interface (disabled by default)."""
+"""Optional cross-encoder reranker interface with explicit failure handling."""
 
 from collections.abc import Callable, Sequence
 from dataclasses import replace
 from typing import Any, Protocol, runtime_checkable
 
+from app.core.exceptions import RerankerError
 from app.retrieval.models import RetrievedChunk
 
 
@@ -63,9 +64,20 @@ class CrossEncoderReranker:
         self._model = model
         self._model_loader = model_loader or _default_cross_encoder_loader
 
+    @property
+    def model_name(self) -> str:
+        """Configured cross-encoder model identifier."""
+        return self._model_name
+
     def _get_model(self) -> Any:
         if self._model is None:
-            self._model = self._model_loader(self._model_name, self._device)
+            try:
+                self._model = self._model_loader(self._model_name, self._device)
+            except Exception as exc:
+                raise RerankerError(
+                    f"Failed to load reranker model '{self._model_name}'.",
+                    details={"error_type": type(exc).__name__},
+                ) from exc
         return self._model
 
     def rerank(
@@ -83,7 +95,20 @@ class CrossEncoderReranker:
 
         model = self._get_model()
         pairs = [(query, candidate.content) for candidate in candidates]
-        scores = model.predict(pairs)
+        try:
+            scores = list(model.predict(pairs))
+        except RerankerError:
+            raise
+        except Exception as exc:
+            raise RerankerError(
+                "Cross-encoder reranking inference failed.",
+                details={"error_type": type(exc).__name__},
+            ) from exc
+
+        if len(scores) != len(candidates):
+            raise RerankerError(
+                f"Reranker returned {len(scores)} scores for {len(candidates)} candidates."
+            )
 
         rescored = [
             replace(candidate, rerank_score=float(score))

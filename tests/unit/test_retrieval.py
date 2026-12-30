@@ -7,7 +7,7 @@ from uuid import UUID, uuid4
 import pytest
 from app.core.config import Settings
 from app.core.constants import DocumentStatus, ErrorCode
-from app.core.exceptions import BadRequestError, NotFoundError
+from app.core.exceptions import BadRequestError, NotFoundError, RerankerError
 from app.repositories.chunk_repository import ChunkSearchResult
 from app.retrieval.fusion import reciprocal_rank_fusion
 from app.retrieval.keyword_search import (
@@ -15,7 +15,13 @@ from app.retrieval.keyword_search import (
     escape_like_pattern,
     extract_exact_identifiers,
 )
-from app.retrieval.models import LexicalSearchHit, RetrievedChunk, VectorSearchHit
+from app.retrieval.models import (
+    LexicalSearchHit,
+    RetrievalFilters,
+    RetrievalMode,
+    RetrievedChunk,
+    VectorSearchHit,
+)
 from app.retrieval.reranker import CrossEncoderReranker, NoOpReranker
 from app.retrieval.vector_search import PgVectorSearcher
 from app.services.retrieval_service import RetrievalService
@@ -376,3 +382,132 @@ async def test_retrieval_service_invokes_reranker_when_requested_and_enabled() -
     assert reranker.called is True
     assert result.reranked is True
     assert [c.chunk_id for c in result.chunks] == [c2, c1]
+    assert result.mode == RetrievalMode.HYBRID_RERANK
+    assert result.candidate_count == 2
+    assert result.timings.total_ms >= 0.0
+
+
+@pytest.mark.unit
+async def test_retrieval_modes_metadata_filters_and_reranker_errors() -> None:
+    """Selectable modes skip unused channels, pass filters, and surface RerankerError."""
+    ready_id = uuid4()
+    c_lex = uuid4()
+    c_vec = uuid4()
+    seen_filters: list[RetrievalFilters | None] = []
+    calls: list[str] = []
+
+    class _FakeDocRepo:
+        async def get_by_ids(self, document_ids: list[UUID]) -> list[SimpleNamespace]:
+            return [
+                SimpleNamespace(id=did, status=DocumentStatus.COMPLETED.value)
+                for did in document_ids
+            ]
+
+    class _TrackingLexical:
+        async def search(
+            self,
+            _query: str,
+            *,
+            top_k: int = 20,  # noqa: ARG002
+            document_ids: list[UUID] | None = None,  # noqa: ARG002
+            only_completed_documents: bool = True,  # noqa: ARG002
+            filters: RetrievalFilters | None = None,
+        ) -> list[LexicalSearchHit]:
+            calls.append("lexical")
+            seen_filters.append(filters)
+            return [
+                LexicalSearchHit(
+                    chunk_id=c_lex,
+                    document_id=ready_id,
+                    filename="a.pdf",
+                    content="lex text",
+                    page_number=1,
+                    chunk_index=0,
+                    token_count=2,
+                    score=1.5,
+                    rank=1,
+                    section_title="Leave Policy",
+                    section_level=1,
+                )
+            ]
+
+    class _TrackingVector:
+        async def search(
+            self,
+            _query: str,
+            *,
+            top_k: int = 20,  # noqa: ARG002
+            document_ids: list[UUID] | None = None,  # noqa: ARG002
+            only_completed_documents: bool = True,  # noqa: ARG002
+            filters: RetrievalFilters | None = None,
+        ) -> list[VectorSearchHit]:
+            calls.append("vector")
+            seen_filters.append(filters)
+            return [
+                VectorSearchHit(
+                    chunk_id=c_vec,
+                    document_id=ready_id,
+                    filename="b.pdf",
+                    content="vec text",
+                    page_number=1,
+                    chunk_index=0,
+                    token_count=2,
+                    similarity=0.88,
+                    distance=0.12,
+                    rank=1,
+                    section_title="Overview",
+                    section_level=2,
+                )
+            ]
+
+    settings = Settings(_env_file=None)  # type: ignore[call-arg]
+    service = RetrievalService(
+        document_repository=_FakeDocRepo(),  # type: ignore[arg-type]
+        lexical_searcher=_TrackingLexical(),
+        vector_searcher=_TrackingVector(),
+        settings=settings,
+    )
+    filters = RetrievalFilters.from_sequences(
+        categories=["HR_POLICY", "hr_policy"],
+        source_formats=["PDF"],
+        section_query=" Leave ",
+    )
+    assert filters.categories == ("hr_policy",)
+    assert filters.source_formats == ("pdf",)
+    assert filters.section_query == "Leave"
+
+    lex_res = await service.retrieve(
+        "leave",
+        document_ids=[ready_id],
+        mode=RetrievalMode.LEXICAL,
+        filters=filters,
+    )
+    assert calls == ["lexical"]
+    assert lex_res.chunks[0].section_title == "Leave Policy"
+    assert lex_res.chunks[0].section_level == 1
+    assert seen_filters[-1] == filters
+
+    calls.clear()
+    vec_res = await service.retrieve(
+        "leave",
+        document_ids=[ready_id],
+        mode=RetrievalMode.VECTOR,
+        filters=filters,
+    )
+    assert calls == ["vector"]
+    assert vec_res.chunks[0].section_title == "Overview"
+
+    # CrossEncoderReranker raises typed RerankerError on load/inference/length failure.
+    broken_loader = CrossEncoderReranker(
+        model_loader=lambda _m, _d: (_ for _ in ()).throw(RuntimeError("hub down"))
+    )
+    with pytest.raises(RerankerError) as load_exc:
+        broken_loader.rerank("q", vec_res.chunks, top_k=1)
+    assert load_exc.value.code == ErrorCode.RERANKER_ERROR
+
+    class _ShortScoresModel:
+        def predict(self, _pairs: list[tuple[str, str]]) -> list[float]:
+            return []
+
+    with pytest.raises(RerankerError):
+        CrossEncoderReranker(model=_ShortScoresModel()).rerank("q", vec_res.chunks, top_k=1)

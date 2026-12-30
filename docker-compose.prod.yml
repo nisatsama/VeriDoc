@@ -1,0 +1,98 @@
+# Production overlay — use with:
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+#
+# Supply required secrets (POSTGRES_PASSWORD, DATABASE_URL, GEMINI_API_KEY, AUTH_API_KEYS,
+# VERIDOC_API_KEY) via environment or a secret-injected .env file never committed to Git.
+
+services:
+  postgres:
+    restart: always
+    # Do not expose PostgreSQL directly to host/public interfaces in production.
+    ports: !reset []
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  redis:
+    restart: always
+    # Do not expose Redis directly to host/public interfaces in production.
+    ports: !reset []
+    command: ["redis-server", "--appendonly", "yes"]
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  migrate:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: veridoc-migrate
+    restart: "no"
+    command: ["alembic", "upgrade", "head"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL must be set}
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "2"
+
+  api:
+    restart: always
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      APP_ENV: production
+      APP_DEBUG: "false"
+      LOG_FORMAT: json
+      AUTH_ENABLED: ${AUTH_ENABLED:-true}
+      AUTH_API_KEYS: ${AUTH_API_KEYS:?AUTH_API_KEYS must be set in production}
+      RATE_LIMIT_ENABLED: ${RATE_LIMIT_ENABLED:-true}
+      METRICS_ENABLED: ${METRICS_ENABLED:-true}
+      METRICS_REQUIRE_AUTH: ${METRICS_REQUIRE_AUTH:-true}
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+  worker:
+    restart: always
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      APP_ENV: production
+      APP_DEBUG: "false"
+      LOG_FORMAT: json
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+  frontend:
+    restart: always
+    environment:
+      VERIDOC_API_KEY: ${VERIDOC_API_KEY:?VERIDOC_API_KEY must be set in production}
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

@@ -11,6 +11,7 @@ from app.core.constants import DocumentStatus
 from app.db.models.chunk import DocumentChunk
 from app.db.models.document import Document
 from app.ingestion.chunker import DocumentChunkData
+from app.retrieval.models import RetrievalFilters
 
 
 @dataclass(frozen=True, slots=True)
@@ -39,6 +40,8 @@ class ChunkSearchResult:
     token_count: int | None
     distance: float
     similarity: float
+    section_title: str | None = None
+    section_level: int | None = None
 
 
 class ChunkRepository:
@@ -145,6 +148,7 @@ class ChunkRepository:
         top_k: int = 5,
         document_ids: Sequence[UUID] | None = None,
         only_completed_documents: bool = True,
+        filters: RetrievalFilters | None = None,
     ) -> list[ChunkSearchResult]:
         """Return top-k chunks ordered by pgvector cosine distance ascending."""
         if top_k <= 0:
@@ -167,6 +171,8 @@ class ChunkRepository:
                 DocumentChunk.page_number,
                 DocumentChunk.chunk_index,
                 DocumentChunk.token_count,
+                DocumentChunk.section_title,
+                DocumentChunk.section_level,
                 distance_expr,
             )
             .join(Document, Document.id == DocumentChunk.document_id)
@@ -180,6 +186,25 @@ class ChunkRepository:
         if document_ids:
             stmt = stmt.where(DocumentChunk.document_id.in_(list(document_ids)))
 
+        if filters is not None and not filters.is_empty:
+            if filters.categories:
+                stmt = stmt.where(func.lower(Document.category).in_(list(filters.categories)))
+            if filters.source_formats:
+                stmt = stmt.where(
+                    func.lower(Document.source_format).in_(list(filters.source_formats))
+                )
+            if filters.languages:
+                stmt = stmt.where(func.lower(Document.language).in_(list(filters.languages)))
+            if filters.section_query:
+                escaped = (
+                    filters.section_query.replace("\\", "\\\\")
+                    .replace("%", "\\%")
+                    .replace("_", "\\_")
+                )
+                stmt = stmt.where(
+                    DocumentChunk.section_title.ilike(f"%{escaped}%", escape="\\")
+                )
+
         rows = (await self._session.execute(stmt)).all()
         return [
             ChunkSearchResult(
@@ -192,6 +217,8 @@ class ChunkRepository:
                 token_count=row.token_count,
                 distance=float(row.distance),
                 similarity=1.0 - float(row.distance),
+                section_title=row.section_title,
+                section_level=row.section_level,
             )
             for row in rows
         ]

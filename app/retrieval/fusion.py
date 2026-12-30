@@ -24,6 +24,8 @@ class _FusionAccumulator:
     vector_score: float | None = None
     vector_rank: int | None = None
     matched_identifiers: tuple[str, ...] = ()
+    section_title: str | None = None
+    section_level: int | None = None
 
 
 def reciprocal_rank_fusion(
@@ -58,6 +60,8 @@ def reciprocal_rank_fusion(
                 page_number=hit.page_number,
                 chunk_index=hit.chunk_index,
                 token_count=hit.token_count,
+                section_title=hit.section_title,
+                section_level=hit.section_level,
             )
             accumulators[hit.chunk_id] = acc
 
@@ -65,6 +69,9 @@ def reciprocal_rank_fusion(
         acc.lexical_score = hit.score
         acc.lexical_rank = hit.rank
         acc.matched_identifiers = hit.matched_identifiers
+        if acc.section_title is None and hit.section_title is not None:
+            acc.section_title = hit.section_title
+            acc.section_level = hit.section_level
 
     seen_vector: set[UUID] = set()
     for hit in vector_hits:
@@ -82,12 +89,17 @@ def reciprocal_rank_fusion(
                 page_number=hit.page_number,
                 chunk_index=hit.chunk_index,
                 token_count=hit.token_count,
+                section_title=hit.section_title,
+                section_level=hit.section_level,
             )
             accumulators[hit.chunk_id] = acc
 
         acc.rrf_score += 1.0 / (rrf_k + hit.rank)
         acc.vector_score = hit.similarity
         acc.vector_rank = hit.rank
+        if acc.section_title is None and hit.section_title is not None:
+            acc.section_title = hit.section_title
+            acc.section_level = hit.section_level
 
     def _sort_key(item: _FusionAccumulator) -> tuple[float, int, float, float, str, int]:
         ranks = [r for r in (item.lexical_rank, item.vector_rank) if r is not None]
@@ -120,6 +132,8 @@ def reciprocal_rank_fusion(
             vector_score=item.vector_score,
             vector_rank=item.vector_rank,
             matched_identifiers=item.matched_identifiers,
+            section_title=item.section_title,
+            section_level=item.section_level,
         )
         for item in ordered
     ]

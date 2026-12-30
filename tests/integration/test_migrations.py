@@ -134,11 +134,36 @@ async def test_pgvector_extension_and_core_tables_exist(db_engine: AsyncEngine) 
         assert "USING gin" in trgm_def
         assert "gin_trgm_ops" in trgm_def
 
+        qlog_cols_res = await conn.execute(
+            text(
+                """
+                SELECT column_name
+                FROM information_schema.columns
+                WHERE table_schema = 'public' AND table_name = 'query_logs'
+                """
+            )
+        )
+        assert "conversation_id" in {row[0] for row in qlog_cols_res.fetchall()}
+
+        qlog_idx_res = await conn.execute(
+            text(
+                """
+                SELECT indexname
+                FROM pg_indexes
+                WHERE tablename = 'query_logs'
+                  AND indexname = 'ix_query_logs_conversation_created_at'
+                """
+            )
+        )
+        assert qlog_idx_res.scalar_one_or_none() == "ix_query_logs_conversation_created_at"
+
 
 @pytest.mark.integration
 def test_alembic_downgrade_and_upgrade_round_trip(integration_db_url: str) -> None:
     """Alembic downgrade to 0001 and base, and upgrade back to head, execute cleanly."""
     cfg = _alembic_config(integration_db_url)
+    command.downgrade(cfg, "0006_pg_trgm_chunk_content")
+    command.upgrade(cfg, "head")
     command.downgrade(cfg, "0005_document_metadata_nlp")
     command.upgrade(cfg, "head")
     command.downgrade(cfg, "0004_add_evaluation_runs_table")

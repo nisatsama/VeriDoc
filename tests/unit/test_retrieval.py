@@ -296,3 +296,83 @@ async def test_retrieval_service_validates_queries_and_document_filters() -> Non
     empty_res = await service.retrieve("no hits query", document_ids=[ready_id, ready_id])
     assert empty_res.chunks == []
     assert empty_res.reranked is False
+
+    with pytest.raises(BadRequestError) as rerank_exc:
+        await service.retrieve("valid query", document_ids=[ready_id], use_reranker=True)
+    assert rerank_exc.value.code == ErrorCode.RERANKER_DISABLED
+
+
+@pytest.mark.unit
+async def test_retrieval_service_invokes_reranker_when_requested_and_enabled() -> None:
+    """RetrievalService passes candidate_k fused hits to reranker and flags reranked=True."""
+    ready_id = uuid4()
+    c1 = uuid4()
+    c2 = uuid4()
+
+    class _FakeDocRepo:
+        async def get_by_ids(self, document_ids: list[UUID]) -> list[SimpleNamespace]:
+            return [
+                SimpleNamespace(id=did, status=DocumentStatus.COMPLETED.value)
+                for did in document_ids
+                if did == ready_id
+            ]
+
+    class _TwoHitLexical:
+        async def search(self, *_args: object, **_kwargs: object) -> list[LexicalSearchHit]:
+            return [
+                LexicalSearchHit(
+                    chunk_id=c1,
+                    document_id=ready_id,
+                    filename="doc.pdf",
+                    content="first",
+                    page_number=1,
+                    chunk_index=0,
+                    token_count=1,
+                    score=1.0,
+                    rank=1,
+                ),
+                LexicalSearchHit(
+                    chunk_id=c2,
+                    document_id=ready_id,
+                    filename="doc.pdf",
+                    content="second",
+                    page_number=1,
+                    chunk_index=1,
+                    token_count=1,
+                    score=0.5,
+                    rank=2,
+                ),
+            ]
+
+    class _EmptyVector:
+        async def search(self, *_args: object, **_kwargs: object) -> list[VectorSearchHit]:
+            return []
+
+    class _ReverseReranker:
+        def __init__(self) -> None:
+            self.called = False
+
+        def rerank(
+            self,
+            query: str,  # noqa: ARG002
+            candidates: list[RetrievedChunk],
+            *,
+            top_k: int,
+        ) -> list[RetrievedChunk]:
+            self.called = True
+            return list(reversed(candidates))[:top_k]
+
+    reranker = _ReverseReranker()
+    settings = Settings(_env_file=None)  # type: ignore[call-arg]
+    service = RetrievalService(
+        document_repository=_FakeDocRepo(),  # type: ignore[arg-type]
+        lexical_searcher=_TwoHitLexical(),
+        vector_searcher=_EmptyVector(),
+        settings=settings,
+        reranker=reranker,  # type: ignore[arg-type]
+    )
+
+    result = await service.retrieve("query", document_ids=[ready_id], top_k=2, use_reranker=True)
+    assert reranker.called is True
+    assert result.reranked is True
+    assert [c.chunk_id for c in result.chunks] == [c2, c1]

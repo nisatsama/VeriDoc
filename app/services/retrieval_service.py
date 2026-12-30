@@ -1,7 +1,9 @@
-"""Hybrid retrieval orchestration service combining FTS, pgvector, and RRF."""
+"""Hybrid retrieval orchestration service combining FTS, pgvector, RRF, and reranking."""
 
+import inspect
+import time
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Protocol
 from uuid import UUID
 
@@ -10,7 +12,14 @@ from app.core.constants import DocumentStatus, ErrorCode
 from app.core.exceptions import BadRequestError, NotFoundError
 from app.repositories.document_repository import DocumentRepository
 from app.retrieval.fusion import reciprocal_rank_fusion
-from app.retrieval.models import LexicalSearchHit, RetrievedChunk, VectorSearchHit
+from app.retrieval.models import (
+    LexicalSearchHit,
+    RetrievalFilters,
+    RetrievalMode,
+    RetrievalTimings,
+    RetrievedChunk,
+    VectorSearchHit,
+)
 from app.retrieval.reranker import RerankerProtocol
 
 
@@ -24,6 +33,7 @@ class LexicalSearcherProtocol(Protocol):
         top_k: int = 20,
         document_ids: Sequence[UUID] | None = None,
         only_completed_documents: bool = True,
+        filters: RetrievalFilters | None = None,
     ) -> list[LexicalSearchHit]:
         """Search chunks lexically."""
 
@@ -38,6 +48,7 @@ class VectorSearcherProtocol(Protocol):
         top_k: int = 20,
         document_ids: Sequence[UUID] | None = None,
         only_completed_documents: bool = True,
+        filters: RetrievalFilters | None = None,
     ) -> list[VectorSearchHit]:
         """Search chunks semantically."""
 
@@ -51,10 +62,24 @@ class RetrievalResult:
     lexical_hit_count: int
     vector_hit_count: int
     reranked: bool = False
+    mode: RetrievalMode = RetrievalMode.HYBRID
+    candidate_count: int = 0
+    timings: RetrievalTimings = field(default_factory=RetrievalTimings)
+
+
+def _supports_filters_kwarg(searcher: object) -> bool:
+    """Avoid passing `filters=` to legacy stub searchers that do not declare it."""
+    try:
+        sig = inspect.signature(searcher.search)  # type: ignore[attr-defined]
+    except (AttributeError, TypeError, ValueError):
+        return False
+    return "filters" in sig.parameters or any(
+        p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+    )
 
 
 class RetrievalService:
-    """Validates document scope and orchestrates hybrid retrieval with RRF."""
+    """Validates document scope and orchestrates selectable retrieval strategies."""
 
     def __init__(
         self,
@@ -79,8 +104,11 @@ class RetrievalService:
         top_k: int | None = None,
         candidate_k: int | None = None,
         use_reranker: bool = False,
+        mode: RetrievalMode | None = None,
+        filters: RetrievalFilters | None = None,
     ) -> RetrievalResult:
-        """Validate query and document scope, run FTS + pgvector, and fuse with RRF."""
+        """Validate query/scope and execute lexical, vector, hybrid, or reranked retrieval."""
+        total_started = time.perf_counter()
         cleaned_query = query.strip()
         if not cleaned_query:
             raise BadRequestError(
@@ -100,47 +128,106 @@ class RetrievalService:
         if resolved_candidate_k < resolved_top_k:
             resolved_candidate_k = resolved_top_k
 
-        if use_reranker and self._reranker is None:
+        resolved_mode = mode or (
+            RetrievalMode.HYBRID_RERANK if use_reranker else RetrievalMode.HYBRID
+        )
+        want_rerank = resolved_mode == RetrievalMode.HYBRID_RERANK or use_reranker
+        if want_rerank and self._reranker is None:
             raise BadRequestError(
                 "Reranking was requested, but the reranker is disabled on this server.",
                 code=ErrorCode.RERANKER_DISABLED,
             )
 
         scoped_ids = await self._validate_document_scope(document_ids)
+        active_filters = filters if (filters is not None and not filters.is_empty) else None
 
-        lexical_hits = await self._lexical_searcher.search(
-            cleaned_query,
-            top_k=resolved_candidate_k,
-            document_ids=scoped_ids,
-            only_completed_documents=True,
-        )
-        vector_hits = await self._vector_searcher.search(
-            cleaned_query,
-            top_k=resolved_candidate_k,
-            document_ids=scoped_ids,
-            only_completed_documents=True,
-        )
+        lexical_hits: list[LexicalSearchHit] = []
+        vector_hits: list[VectorSearchHit] = []
+        lexical_ms = 0.0
+        vector_ms = 0.0
 
-        fused = reciprocal_rank_fusion(
+        if resolved_mode in (
+            RetrievalMode.LEXICAL,
+            RetrievalMode.HYBRID,
+            RetrievalMode.HYBRID_RERANK,
+        ):
+            t0 = time.perf_counter()
+            if active_filters is not None and _supports_filters_kwarg(self._lexical_searcher):
+                lexical_hits = await self._lexical_searcher.search(
+                    cleaned_query,
+                    top_k=resolved_candidate_k,
+                    document_ids=scoped_ids,
+                    only_completed_documents=True,
+                    filters=active_filters,
+                )
+            else:
+                lexical_hits = await self._lexical_searcher.search(
+                    cleaned_query,
+                    top_k=resolved_candidate_k,
+                    document_ids=scoped_ids,
+                    only_completed_documents=True,
+                )
+            lexical_ms = (time.perf_counter() - t0) * 1000.0
+
+        if resolved_mode in (
+            RetrievalMode.VECTOR,
+            RetrievalMode.HYBRID,
+            RetrievalMode.HYBRID_RERANK,
+        ):
+            t0 = time.perf_counter()
+            if active_filters is not None and _supports_filters_kwarg(self._vector_searcher):
+                vector_hits = await self._vector_searcher.search(
+                    cleaned_query,
+                    top_k=resolved_candidate_k,
+                    document_ids=scoped_ids,
+                    only_completed_documents=True,
+                    filters=active_filters,
+                )
+            else:
+                vector_hits = await self._vector_searcher.search(
+                    cleaned_query,
+                    top_k=resolved_candidate_k,
+                    document_ids=scoped_ids,
+                    only_completed_documents=True,
+                )
+            vector_ms = (time.perf_counter() - t0) * 1000.0
+
+        fusion_started = time.perf_counter()
+        fused_pool = reciprocal_rank_fusion(
             lexical_hits,
             vector_hits,
             rrf_k=self._settings.retrieval_rrf_k,
-            top_k=resolved_candidate_k if (use_reranker and self._reranker) else resolved_top_k,
+            top_k=resolved_candidate_k,
         )
+        fusion_ms = (time.perf_counter() - fusion_started) * 1000.0
+        candidate_count = len(fused_pool)
 
+        rerank_ms = 0.0
         reranked = False
-        if use_reranker and self._reranker is not None and fused:
-            fused = self._reranker.rerank(cleaned_query, fused, top_k=resolved_top_k)
+        if want_rerank and self._reranker is not None and fused_pool:
+            t0 = time.perf_counter()
+            final_chunks = self._reranker.rerank(cleaned_query, fused_pool, top_k=resolved_top_k)
+            rerank_ms = (time.perf_counter() - t0) * 1000.0
             reranked = True
         else:
-            fused = fused[:resolved_top_k]
+            final_chunks = fused_pool[:resolved_top_k]
 
+        total_ms = (time.perf_counter() - total_started) * 1000.0
         return RetrievalResult(
             query=cleaned_query,
-            chunks=fused,
+            chunks=final_chunks,
             lexical_hit_count=len(lexical_hits),
             vector_hit_count=len(vector_hits),
             reranked=reranked,
+            mode=resolved_mode,
+            candidate_count=candidate_count,
+            timings=RetrievalTimings(
+                lexical_ms=round(lexical_ms, 3),
+                vector_ms=round(vector_ms, 3),
+                fusion_ms=round(fusion_ms, 3),
+                rerank_ms=round(rerank_ms, 3),
+                total_ms=round(total_ms, 3),
+            ),
         )
 
     async def _validate_document_scope(

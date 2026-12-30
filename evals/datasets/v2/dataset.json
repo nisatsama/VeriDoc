@@ -1,0 +1,495 @@
+{
+  "dataset_version": "v2",
+  "description": "Synthetic multi-domain retrieval evaluation dataset (NOT real-world production documents): 6 docs across HR/security/legal/financial/ML/ops and 24 diverse cases.",
+  "cases": [
+    {
+      "case_id": "V2-001",
+      "question": "SEC-2026-409",
+      "category": "answerable",
+      "subcategory": "exact_identifier_short",
+      "document_keys": [],
+      "expected_abstain": false,
+      "expected_facts": [
+        "TLS 1.3"
+      ],
+      "relevant_anchors": [
+        {
+          "anchor_id": "V2-001-A1",
+          "doc_key": "sec_arch_v2",
+          "page_number": 1,
+          "quote_substring": "External API traffic requires TLS 1.3 exclusively; older protocol versions are disabled under control SEC-2026-409.",
+          "relevance_grade": 2
+        }
+      ],
+      "notes": null
+    },
+    {
+      "case_id": "V2-002",
+      "question": "What is the SLA target for acknowledging critical login outages under SLA-GOLD-99?",
+      "category": "answerable",
+      "subcategory": "exact_identifier_paraphrase",
+      "document_keys": [],
+      "expected_abstain": false,
+      "expected_facts": [
+        "15 minutes",
+        "4 hours"
+      ],
+      "relevant_anchors": [
+        {
+          "anchor_id": "V2-002-A1",
+          "doc_key": "sec_arch_v2",
+          "page_number": 2,
+          "quote_substring": "Severity 1 outages affecting production authentication must be acknowledged within 15 minutes and mitigated within 4 hours under SLA-GOLD-99.",
+          "relevance_grade": 2
+        }
+      ],
+      "notes": null
+    },
+    {
+      "case_id": "V2-003",
+      "question": "How long do unused vacation days stay valid if rolled over into the next year?",
+      "category": "answerable",
+      "subcategory": "semantic_paraphrase",
+      "document_keys": [],
+      "expected_abstain": false,
+      "expected_facts": [
+        "8 unused days",
+        "March 31"
+      ],
+      "relevant_anchors": [
+        {
+          "anchor_id": "V2-003-A1",
+          "doc_key": "hr_leave_v2",
+          "page_number": 1,
+          "quote_substring": "Carryover into the following year is capped at 8 unused days and expires on March 31.",
+          "relevance_grade": 2
+        }
+      ],
+      "notes": null
+    },
+    {
+      "case_id": "V2-004",
+      "question": "How often must cryptographic keys protecting stored customer data be rotated?",
+      "category": "answerable",
+      "subcategory": "semantic_paraphrase",
+      "document_keys": [],
+      "expected_abstain": false,
+      "expected_facts": [
+        "90 days"
+      ],
+      "relevant_anchors": [
+        {
+          "anchor_id": "V2-004-A1",
+          "doc_key": "sec_arch_v2",
+          "page_number": 1,
+          "quote_substring": "All customer records stored in PostgreSQL must use AES-256 encryption at rest with KMS keys rotated every 90 days.",
+          "relevance_grade": 2
+        }
+      ],
+      "notes": null
+    },
+    {
+      "case_id": "V2-005",
+      "question": "Under FIN-Q4-2025, what was total recognized quarterly revenue and YoY expansion?",
+      "category": "answerable",
+      "subcategory": "exact_identifier_financial",
+      "document_keys": [],
+      "expected_abstain": false,
+      "expected_facts": [
+        "18.4 million USD",
+        "22%"
+      ],
+      "relevant_anchors": [
+        {
+          "anchor_id": "V2-005-A1",
+          "doc_key": "fin_q4_v2",
+          "page_number": 1,
+          "quote_substring": "Total recognized revenue in Q4 2025 reached 18.4 million USD, representing 22% year-over-year growth under filing FIN-Q4-2025.",
+          "relevance_grade": 2
+        }
+      ],
+      "notes": null
+    },
+    {
+      "case_id": "V2-006",
+      "question": "How many days advance written notice is needed to end the agreement for convenience?",
+      "category": "answerable",
+      "subcategory": "legal_paraphrase",
+      "document_keys": [],
+      "expected_abstain": false,
+      "expected_facts": [
+        "60 days"
+      ],
+      "relevant_anchors": [
+        {
+          "anchor_id": "V2-006-A1",
+          "doc_key": "legal_msa_v2",
+          "page_number": 2,
+          "quote_substring": "Either party may terminate this Agreement for convenience upon 60 days prior written notice to the other party.",
+          "relevance_grade": 2
+        }
+      ],
+      "notes": null
+    },
+    {
+      "case_id": "V2-007",
+      "question": "What is the maximum home-office equipment allowance and how often does it apply?",
+      "category": "answerable",
+      "subcategory": "hard_negative_historical",
+      "document_keys": [],
+      "expected_abstain": false,
+      "expected_facts": [
+        "600 USD",
+        "36 months"
+      ],
+      "relevant_anchors": [
+        {
+          "anchor_id": "V2-007-A1",
+          "doc_key": "hr_leave_v2",
+          "page_number": 2,
+          "quote_substring": "Employees working remotely at least two days weekly qualify for a 600 USD ergonomic home-office stipend once every 36 months.",
+          "relevance_grade": 2
+        }
+      ],
+      "notes": "Hard negative in ops_roadmap_v2 p2 mentions historical FY2024 350 USD stipend cap."
+    },
+    {
+      "case_id": "V2-008",
+      "question": "Which section explains nightly backup schedules and what availability target applies to search?",
+      "category": "answerable",
+      "subcategory": "metadata_heading_query",
+      "document_keys": [],
+      "expected_abstain": false,
+      "expected_facts": [
+        "99.9%",
+        "02:00 UTC"
+      ],
+      "relevant_anchors": [
+        {
+          "anchor_id": "V2-008-A1",
+          "doc_key": "ops_roadmap_v2",
+          "page_number": 1,
+          "quote_substring": "Core search endpoints target 99.9% monthly availability with p95 retrieval latency below 250 ms for corpora up to 50,000 chunks.",
+          "relevance_grade": 2
+        },
+        {
+          "anchor_id": "V2-008-A2",
+          "doc_key": "ops_roadmap_v2",
+          "page_number": 1,
+          "quote_substring": "Automated backups execute nightly at 02:00 UTC with quarterly restore drills verified in isolated staging environments.",
+          "relevance_grade": 2
+        }
+      ],
+      "notes": null
+    },
+    {
+      "case_id": "V2-009",
+      "question": "Describe both the aggregate liability cap and how quickly vendor data is deleted after termination.",
+      "category": "answerable",
+      "subcategory": "multi_section",
+      "document_keys": [],
+      "expected_abstain": false,
+      "expected_facts": [
+        "12 months",
+        "30 calendar days"
+      ],
+      "relevant_anchors": [
+        {
+          "anchor_id": "V2-009-A1",
+          "doc_key": "legal_msa_v2",
+          "page_number": 1,
+          "quote_substring": "Except for gross negligence or breach of confidentiality, either party's aggregate liability shall not exceed total fees paid during the preceding 12 months.",
+          "relevance_grade": 2
+        },
+        {
+          "anchor_id": "V2-009-A2",
+          "doc_key": "legal_msa_v2",
+          "page_number": 2,
+          "quote_substring": "Upon termination, the vendor shall permanently delete client artifacts within 30 calendar days unless legally retained.",
+          "relevance_grade": 2
+        }
+      ],
+      "notes": null
+    },
+    {
+      "case_id": "V2-010",
+      "question": "EXP-HYB-07",
+      "category": "answerable",
+      "subcategory": "exact_identifier_short",
+      "document_keys": [],
+      "expected_abstain": false,
+      "expected_facts": [
+        "k=60",
+        "500"
+      ],
+      "relevant_anchors": [
+        {
+          "anchor_id": "V2-010-A1",
+          "doc_key": "ml_eval_v2",
+          "page_number": 1,
+          "quote_substring": "Experiment EXP-HYB-07 evaluated lexical BM25, dense cosine embeddings, and Reciprocal Rank Fusion with k=60 across 500 technical queries.",
+          "relevance_grade": 2
+        }
+      ],
+      "notes": null
+    },
+    {
+      "case_id": "V2-011",
+      "question": "How much extra median CPU delay did reranking introduce in the retrieval benchmark?",
+      "category": "answerable",
+      "subcategory": "long_paraphrase",
+      "document_keys": [],
+      "expected_abstain": false,
+      "expected_facts": [
+        "140 ms"
+      ],
+      "relevant_anchors": [
+        {
+          "anchor_id": "V2-011-A1",
+          "doc_key": "ml_eval_v2",
+          "page_number": 2,
+          "quote_substring": "Applying a cross-encoder reranker over the top 20 fused passages added 140 ms median CPU latency while improving top-1 precision on ambiguous paraphrases.",
+          "relevance_grade": 2
+        }
+      ],
+      "notes": null
+    },
+    {
+      "case_id": "V2-012",
+      "question": "LEG-4.3 damages exclusion",
+      "category": "answerable",
+      "subcategory": "exact_identifier_clause",
+      "document_keys": [],
+      "expected_abstain": false,
+      "expected_facts": [
+        "Indirect, punitive, or consequential damages"
+      ],
+      "relevant_anchors": [
+        {
+          "anchor_id": "V2-012-A1",
+          "doc_key": "legal_msa_v2",
+          "page_number": 1,
+          "quote_substring": "Indirect, punitive, or consequential damages are expressly excluded under clause LEG-4.3.",
+          "relevance_grade": 2
+        }
+      ],
+      "notes": null
+    },
+    {
+      "case_id": "V2-013",
+      "question": "What were subscription gross margins and cash reserves at the close of the fiscal year?",
+      "category": "answerable",
+      "subcategory": "multi_section",
+      "document_keys": [],
+      "expected_abstain": false,
+      "expected_facts": [
+        "79.5%",
+        "31.0 million USD"
+      ],
+      "relevant_anchors": [
+        {
+          "anchor_id": "V2-013-A1",
+          "doc_key": "fin_q4_v2",
+          "page_number": 1,
+          "quote_substring": "Subscription gross margin improved to 79.5% following storage tier optimization and query batching.",
+          "relevance_grade": 2
+        },
+        {
+          "anchor_id": "V2-013-A2",
+          "doc_key": "fin_q4_v2",
+          "page_number": 2,
+          "quote_substring": "Operating cash reserves ended the fiscal year at 31.0 million USD with zero short-term debt.",
+          "relevance_grade": 2
+        }
+      ],
+      "notes": null
+    },
+    {
+      "case_id": "V2-014",
+      "question": "HR-2026-101 paid days off",
+      "category": "answerable",
+      "subcategory": "exact_identifier_hr",
+      "document_keys": [],
+      "expected_abstain": false,
+      "expected_facts": [
+        "24 days"
+      ],
+      "relevant_anchors": [
+        {
+          "anchor_id": "V2-014-A1",
+          "doc_key": "hr_leave_v2",
+          "page_number": 1,
+          "quote_substring": "Full-time staff accrue 24 days of paid annual vacation per calendar year under policy code HR-2026-101.",
+          "relevance_grade": 2
+        }
+      ],
+      "notes": null
+    },
+    {
+      "case_id": "V2-015",
+      "question": "When is post-incident root cause documentation required to be archived?",
+      "category": "answerable",
+      "subcategory": "heading_specific",
+      "document_keys": [],
+      "expected_abstain": false,
+      "expected_facts": [
+        "5 business days"
+      ],
+      "relevant_anchors": [
+        {
+          "anchor_id": "V2-015-A1",
+          "doc_key": "sec_arch_v2",
+          "page_number": 2,
+          "quote_substring": "Post-incident root cause reports must be archived in the compliance repository within 5 business days.",
+          "relevance_grade": 2
+        }
+      ],
+      "notes": null
+    },
+    {
+      "case_id": "V2-016",
+      "question": "What precondition must be met before launching European data residency?",
+      "category": "answerable",
+      "subcategory": "semantic_paraphrase",
+      "document_keys": [],
+      "expected_abstain": false,
+      "expected_facts": [
+        "Q3 2026",
+        "ISO 27001"
+      ],
+      "relevant_anchors": [
+        {
+          "anchor_id": "V2-016-A1",
+          "doc_key": "ops_roadmap_v2",
+          "page_number": 2,
+          "quote_substring": "European data residency support is scheduled for Q3 2026 contingent on independent ISO 27001 readiness review.",
+          "relevance_grade": 2
+        }
+      ],
+      "notes": null
+    },
+    {
+      "case_id": "V2-017",
+      "question": "How many business days before working from abroad must an employee notify HR?",
+      "category": "answerable",
+      "subcategory": "semantic_paraphrase",
+      "document_keys": [],
+      "expected_abstain": false,
+      "expected_facts": [
+        "20 business days"
+      ],
+      "relevant_anchors": [
+        {
+          "anchor_id": "V2-017-A1",
+          "doc_key": "hr_leave_v2",
+          "page_number": 2,
+          "quote_substring": "International remote work requires written approval from Human Resources at least 20 business days before departure.",
+          "relevance_grade": 2
+        }
+      ],
+      "notes": null
+    },
+    {
+      "case_id": "V2-018",
+      "question": "Compare the Q4 R&D budget spend against the company's total annual marketing budget.",
+      "category": "difficult_retrieval",
+      "subcategory": "partial_missing_info",
+      "document_keys": [],
+      "expected_abstain": true,
+      "expected_facts": [],
+      "relevant_anchors": [
+        {
+          "anchor_id": "V2-018-A1",
+          "doc_key": "fin_q4_v2",
+          "page_number": 2,
+          "quote_substring": "Research and development investment totaled 4.2 million USD, focused on retrieval evaluation tooling and multi-format document parsing.",
+          "relevance_grade": 1
+        }
+      ],
+      "notes": "R&D spend is documented; marketing budget is absent so grounded QA must abstain."
+    },
+    {
+      "case_id": "V2-019",
+      "question": "stipend",
+      "category": "difficult_retrieval",
+      "subcategory": "ambiguous_single_word",
+      "document_keys": [],
+      "expected_abstain": false,
+      "expected_facts": [
+        "600 USD"
+      ],
+      "relevant_anchors": [
+        {
+          "anchor_id": "V2-019-A1",
+          "doc_key": "hr_leave_v2",
+          "page_number": 2,
+          "quote_substring": "Employees working remotely at least two days weekly qualify for a 600 USD ergonomic home-office stipend once every 36 months.",
+          "relevance_grade": 2
+        },
+        {
+          "anchor_id": "V2-019-A2",
+          "doc_key": "ops_roadmap_v2",
+          "page_number": 2,
+          "quote_substring": "Historical note: in FY2024 the company temporarily capped remote stipends at 350 USD during infrastructure migration.",
+          "relevance_grade": 1
+        }
+      ],
+      "notes": "Ambiguous single-word query touching both current policy and historical FY2024 note."
+    },
+    {
+      "case_id": "V2-020",
+      "question": "What is the maximum annual tuition reimbursement for graduate university degrees?",
+      "category": "unanswerable",
+      "subcategory": "absent_hr_benefit",
+      "document_keys": [],
+      "expected_abstain": true,
+      "expected_facts": [],
+      "relevant_anchors": [],
+      "notes": null
+    },
+    {
+      "case_id": "V2-021",
+      "question": "Which Kubernetes cluster provider hosts the production vector database?",
+      "category": "unanswerable",
+      "subcategory": "absent_infra_detail",
+      "document_keys": [],
+      "expected_abstain": true,
+      "expected_facts": [],
+      "relevant_anchors": [],
+      "notes": null
+    },
+    {
+      "case_id": "V2-022",
+      "question": "What dividend per share did the board declare for Q4 2025?",
+      "category": "unanswerable",
+      "subcategory": "absent_financial_metric",
+      "document_keys": [],
+      "expected_abstain": true,
+      "expected_facts": [],
+      "relevant_anchors": [],
+      "notes": null
+    },
+    {
+      "case_id": "V2-023",
+      "question": "Under which state law is binding arbitration conducted if contract disputes arise?",
+      "category": "unanswerable",
+      "subcategory": "absent_legal_clause",
+      "document_keys": [],
+      "expected_abstain": true,
+      "expected_facts": [],
+      "relevant_anchors": [],
+      "notes": null
+    },
+    {
+      "case_id": "V2-024",
+      "question": "Who is the current Chief Financial Officer named in the financial summary?",
+      "category": "unanswerable",
+      "subcategory": "absent_person",
+      "document_keys": [],
+      "expected_abstain": true,
+      "expected_facts": [],
+      "relevant_anchors": [],
+      "notes": null
+    }
+  ]
+}

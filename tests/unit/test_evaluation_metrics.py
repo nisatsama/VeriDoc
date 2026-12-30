@@ -82,6 +82,37 @@ def test_precision_at_k_uses_fixed_k_denominator_when_fewer_results_returned() -
     assert metrics.precision_at_k == pytest.approx(0.2)
     assert metrics.mrr_at_k == pytest.approx(1.0)
     assert metrics.ndcg_at_k == pytest.approx(1.0)
+    assert metrics.hit_rate_at_k == pytest.approx(1.0)
+
+
+@pytest.mark.unit
+def test_hit_rate_and_latency_aggregation() -> None:
+    """HitRate@K returns 1.0 on hit, 0.0 on miss, None on zero anchors, and aggregates latency."""
+    hit = compute_case_retrieval_metrics(
+        candidates=[_candidate("c1", content="Target answer sentence.")],
+        relevant_anchors=[_anchor("a1", quote="Target answer sentence.")],
+        k=5,
+    )
+    miss = compute_case_retrieval_metrics(
+        candidates=[_candidate("c2", content="Completely unrelated note.")],
+        relevant_anchors=[_anchor("a2", quote="Expected missing phrase.")],
+        k=5,
+    )
+    assert hit.hit_rate_at_k == 1.0
+    assert miss.hit_rate_at_k == 0.0
+
+    agg = aggregate_retrieval_mode(
+        [hit, miss],
+        k=5,
+        latencies_ms=[10.0, 30.0],
+        rerank_latencies_ms=[5.0, 15.0],
+        candidate_counts=[10, 20],
+    )
+    assert agg.hit_rate_at_k == pytest.approx(0.5)
+    assert agg.mean_latency_ms == pytest.approx(20.0)
+    assert agg.p95_latency_ms is not None
+    assert agg.mean_rerank_latency_ms == pytest.approx(10.0)
+    assert agg.mean_candidate_count == pytest.approx(15.0)
 
 
 @pytest.mark.unit

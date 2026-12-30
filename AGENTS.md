@@ -9,8 +9,8 @@ This file governs all human and coding-agent sessions working in the **VeriDoc**
 - **Baseline Architecture**: Milestones 0–11 are completed on `main` (`3fbc212`), including FastAPI API, PostgreSQL 16 + `pgvector` (HNSW + GIN FTS), Redis 7 + ARQ worker, PyMuPDF ingestion, `BAAI/bge-small-en-v1.5` embeddings, hybrid retrieval + RRF + optional cross-encoder reranker, Google Gemini (`google-genai`) structured JSON generation, deterministic citation verification & abstention, evaluation framework (`evals/datasets/v1/`), decoupled Streamlit frontend (`frontend/`), Docker Compose, and GitHub Actions CI.
 - **Active Development Track**: Phased Engineering Roadmap (Master Engineering Prompt):
   - **Phase 1 — Backend Reliability** (`feat/backend-reliability`) — *Merged (`0be062f`)*
-  - **Phase 2 — Intelligent Document Processing & NLP** (`feat/intelligent-document-processing`) — *Active*
-  - **Phase 3 — ML & Retrieval Intelligence** (`feat/ml-retrieval-intelligence`)
+  - **Phase 2 — Intelligent Document Processing & NLP** (`feat/intelligent-document-processing`) — *Merged (`19126b0`)*
+  - **Phase 3 — ML & Retrieval Intelligence** (`feat/ml-retrieval-intelligence`) — *Active*
   - **Phase 4 — Advanced GenAI & RAG** (`feat/advanced-rag-generation`)
   - **Phase 5 — Performance & Scalability** (`feat/performance-scalability`)
   - **Phase 6 — Security & Production Readiness** (`feat/security-production-readiness`)

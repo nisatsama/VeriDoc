@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pydantic import BaseModel, Field
 
-from app.evaluation.metrics import EvaluationMetricsSummary
+from app.evaluation.metrics import EvaluationMetricsSummary, RetrievalModeSummary
 
 
 class QualityGateThresholds(BaseModel):
@@ -17,6 +17,55 @@ class QualityGateThresholds(BaseModel):
     min_abstention_recall: float = Field(default=0.85, ge=0.0, le=1.0)
     max_false_answer_rate: float = Field(default=0.15, ge=0.0, le=1.0)
     max_false_abstention_rate: float = Field(default=0.15, ge=0.0, le=1.0)
+
+
+class RetrievalQualityGateThresholds(BaseModel):
+    """Configurable retrieval-only quality gates calibrated to documented baselines."""
+
+    min_recall_at_k: float = Field(default=0.75, ge=0.0, le=1.0)
+    min_mrr_at_k: float = Field(default=0.60, ge=0.0, le=1.0)
+    min_ndcg_at_k: float = Field(default=0.65, ge=0.0, le=1.0)
+    min_hit_rate_at_k: float = Field(default=0.80, ge=0.0, le=1.0)
+    max_p95_latency_ms: float | None = Field(default=None, ge=0.0)
+
+
+def evaluate_retrieval_gates(
+    summary: RetrievalModeSummary,
+    thresholds: RetrievalQualityGateThresholds | None = None,
+) -> QualityGateReport:
+    """Evaluate retrieval-only quality gates independently of LLM generation."""
+    bounds = thresholds or RetrievalQualityGateThresholds()
+    checks = [
+        _check_min(
+            gate_name="retrieval_recall_at_k",
+            actual=summary.recall_at_k,
+            minimum=bounds.min_recall_at_k,
+        ),
+        _check_min(
+            gate_name="retrieval_mrr_at_k",
+            actual=summary.mrr_at_k,
+            minimum=bounds.min_mrr_at_k,
+        ),
+        _check_min(
+            gate_name="retrieval_ndcg_at_k",
+            actual=summary.ndcg_at_k,
+            minimum=bounds.min_ndcg_at_k,
+        ),
+        _check_min(
+            gate_name="retrieval_hit_rate_at_k",
+            actual=summary.hit_rate_at_k,
+            minimum=bounds.min_hit_rate_at_k,
+        ),
+    ]
+    if bounds.max_p95_latency_ms is not None:
+        checks.append(
+            _check_max(
+                gate_name="retrieval_p95_latency_ms",
+                actual=summary.p95_latency_ms,
+                maximum=bounds.max_p95_latency_ms,
+            )
+        )
+    return QualityGateReport(passed=all(c.passed for c in checks), checks=checks)
 
 
 class GateCheckResult(BaseModel):

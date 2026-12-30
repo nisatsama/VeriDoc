@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.constants import DocumentStatus
 from app.db.models.chunk import DocumentChunk
 from app.db.models.document import Document
-from app.retrieval.models import LexicalSearchHit
+from app.retrieval.models import LexicalSearchHit, RetrievalFilters
 
 # Extracts clean query tokens while stripping surrounding punctuation like ?, !, (, ), ', ".
 _RAW_TOKEN_RE = re.compile(r"[A-Za-z0-9_./:-]+")
@@ -88,6 +88,7 @@ class PostgresLexicalSearcher:
         top_k: int = 20,
         document_ids: Sequence[UUID] | None = None,
         only_completed_documents: bool = True,
+        filters: RetrievalFilters | None = None,
     ) -> list[LexicalSearchHit]:
         """Search chunks using PostgreSQL FTS plus exact-identifier boosts."""
         if top_k <= 0:
@@ -126,7 +127,25 @@ class PostgresLexicalSearcher:
                 else_=0.0,
             )
 
-        total_score_expr = (cast(fts_rank_expr, Float) + exact_bonus_expr).label("lexical_score")
+        # Section/title boost gives modest credit when query matches extracted headings.
+        section_boost_expr = literal(0.0)
+        if or_query_text:
+            or_tsquery_meta = func.websearch_to_tsquery(self._ts_config, or_query_text)
+            section_match = func.to_tsvector(
+                self._ts_config,
+                func.coalesce(DocumentChunk.section_title, ""),
+            ).op("@@")(or_tsquery_meta)
+            title_match = func.to_tsvector(
+                self._ts_config,
+                func.coalesce(Document.title, ""),
+            ).op("@@")(or_tsquery_meta)
+            section_boost_expr = case((section_match, 0.35), else_=0.0) + case(
+                (title_match, 0.15), else_=0.0
+            )
+
+        total_score_expr = (
+            cast(fts_rank_expr, Float) + exact_bonus_expr + section_boost_expr
+        ).label("lexical_score")
 
         stmt = (
             select(
@@ -137,6 +156,8 @@ class PostgresLexicalSearcher:
                 DocumentChunk.page_number,
                 DocumentChunk.chunk_index,
                 DocumentChunk.token_count,
+                DocumentChunk.section_title,
+                DocumentChunk.section_level,
                 total_score_expr,
             )
             .join(Document, Document.id == DocumentChunk.document_id)
@@ -154,6 +175,19 @@ class PostgresLexicalSearcher:
 
         if document_ids:
             stmt = stmt.where(DocumentChunk.document_id.in_(list(document_ids)))
+
+        if filters is not None and not filters.is_empty:
+            if filters.categories:
+                stmt = stmt.where(func.lower(Document.category).in_(list(filters.categories)))
+            if filters.source_formats:
+                stmt = stmt.where(
+                    func.lower(Document.source_format).in_(list(filters.source_formats))
+                )
+            if filters.languages:
+                stmt = stmt.where(func.lower(Document.language).in_(list(filters.languages)))
+            if filters.section_query:
+                escaped_sec = f"%{escape_like_pattern(filters.section_query)}%"
+                stmt = stmt.where(DocumentChunk.section_title.ilike(escaped_sec, escape="\\"))
 
         rows = (await self._session.execute(stmt)).all()
         hits: list[LexicalSearchHit] = []
@@ -175,6 +209,8 @@ class PostgresLexicalSearcher:
                     score=float(row.lexical_score),
                     rank=rank,
                     matched_identifiers=matched,
+                    section_title=row.section_title,
+                    section_level=row.section_level,
                 )
             )
 
@@ -192,6 +228,8 @@ class PostgresLexicalSearcher:
                     score=h.score,
                     rank=idx,
                     matched_identifiers=h.matched_identifiers,
+                    section_title=h.section_title,
+                    section_level=h.section_level,
                 )
                 for idx, h in enumerate(hits, start=1)
             ]

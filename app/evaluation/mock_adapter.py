@@ -106,7 +106,6 @@ _STOPWORDS: frozenset[str] = frozenset(
         "within",
         "you",
         "your",
-        "acme",
         "company",
         "employees",
         "employee",

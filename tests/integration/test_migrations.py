@@ -119,11 +119,28 @@ async def test_pgvector_extension_and_core_tables_exist(db_engine: AsyncEngine) 
         chunk_cols = {row[0] for row in chunk_cols_res.fetchall()}
         assert {"section_title", "section_level"}.issubset(chunk_cols)
 
+        trgm_res = await conn.execute(
+            text(
+                """
+                SELECT indexdef
+                FROM pg_indexes
+                WHERE tablename = 'document_chunks'
+                  AND indexname = 'ix_document_chunks_content_trgm'
+                """
+            )
+        )
+        trgm_def = trgm_res.scalar_one_or_none()
+        assert trgm_def is not None
+        assert "USING gin" in trgm_def
+        assert "gin_trgm_ops" in trgm_def
+
 
 @pytest.mark.integration
 def test_alembic_downgrade_and_upgrade_round_trip(integration_db_url: str) -> None:
     """Alembic downgrade to 0001 and base, and upgrade back to head, execute cleanly."""
     cfg = _alembic_config(integration_db_url)
+    command.downgrade(cfg, "0005_document_metadata_nlp")
+    command.upgrade(cfg, "head")
     command.downgrade(cfg, "0004_add_evaluation_runs_table")
     command.upgrade(cfg, "head")
     command.downgrade(cfg, "0002_chunk_embedding_hnsw")

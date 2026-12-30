@@ -1,14 +1,23 @@
-# Render Blueprint for VeriDoc
-# Deploy via Render Dashboard -> New -> Blueprint -> connect GitHub repo.
+# STRICT $0/MONTH Render Blueprint for VeriDoc (ALL `plan: free`, NO persistent disks)
 #
-# Architecture notes:
-# - Render Persistent Disks attach to ONE service only, so veridoc-api co-runs FastAPI
-#   (uvicorn) and the ARQ background worker inside one container via scripts/render_start.sh.
-#   Both share /app/data/storage (uploads) and /app/data/hf_cache (BGE model weights).
-# - PyTorch + BAAI/bge-small-en-v1.5 + API + worker typically require >= 1 GB RAM;
-#   veridoc-api therefore uses the `standard` plan (2 GB RAM) to avoid OOM kills.
-# - PostgreSQL 16 supports both `pgvector` and `pg_trgm` natively on Render;
-#   Alembic migrations enable both extensions automatically on startup.
+# CRITICAL ENGINEERING WARNING — READ BEFORE DEPLOYING:
+# Measured locally on Python 3.12 (Windows RSS; Linux is comparable):
+#   - Base + FastAPI/SQLAlchemy/asyncpg/Redis/ARQ: ~69 MB
+#   - + PyMuPDF/python-docx/langdetect:            ~97 MB
+#   - + torch (CPU):                               ~260 MB
+#   - + sentence-transformers:                     ~431 MB
+#   - + importing app.main (before BGE weights!):  ~558 MB  <-- EXCEEDS 512 MB FREE TIER!
+#
+# Therefore, deploying this unchanged PyTorch/BGE image on Render Free (512 MB RAM)
+# WILL hit Out-Of-Memory (OOM) kills once BGE weights and the ARQ worker start.
+# Additionally:
+#   - Free Postgres expires 30 days after creation (1 GB max, no backups).
+#   - Free Key Value is 25 MB RAM with NO persistence (restarts wipe queued jobs).
+#   - Free Web Services spin down after 15 min idle and wipe ephemeral local storage.
+#   - Two free Web Services share the workspace's 750 free instance hours/month.
+#
+# See docs/RENDER_FREE_TIER_ANALYSIS.md for the full measurement report and a viable
+# $0/month architecture (Neon + Upstash/HF Spaces or Gemini API embeddings + Streamlit Cloud).
 
 version: "1"
 
@@ -17,13 +26,13 @@ databases:
     databaseName: veridoc
     user: veridoc
     postgresMajorVersion: "16"
-    plan: basic-256mb
+    plan: free
     region: oregon
 
 services:
   - type: keyvalue
     name: veridoc-redis
-    plan: starter
+    plan: free
     region: oregon
     maxmemoryPolicy: noeviction
     ipAllowList: []
@@ -33,13 +42,9 @@ services:
     runtime: docker
     dockerfilePath: ./Dockerfile
     dockerCommand: sh /app/scripts/render_start.sh
-    plan: standard
+    plan: free
     region: oregon
     healthCheckPath: /health/ready
-    disk:
-      name: veridoc-data
-      mountPath: /app/data
-      sizeGB: 10
     envVars:
       - key: APP_NAME
         value: VeriDoc
@@ -62,10 +67,12 @@ services:
           type: keyvalue
           name: veridoc-redis
           property: connectionString
+      # Ephemeral storage (Render Free does not allow persistent disks).
+      # Uploaded documents and cached HF weights are lost on spin-down/restart.
       - key: STORAGE_DIR
-        value: /app/data/storage
+        value: /tmp/veridoc_storage
       - key: HF_HOME
-        value: /app/data/hf_cache
+        value: /tmp/veridoc_hf_cache
       - key: MAX_UPLOAD_SIZE_MB
         value: "20"
       - key: EMBEDDING_MODEL_NAME
@@ -117,18 +124,18 @@ services:
       - key: CORS_ORIGINS
         sync: false
 
+  # Streamlit requires a live Python/WebSocket server and CANNOT run as a Render Static Site.
   - type: web
     name: veridoc-frontend
     runtime: docker
     dockerfilePath: ./frontend/Dockerfile
-    plan: starter
+    plan: free
     region: oregon
     healthCheckPath: /_stcore/health
     envVars:
       - key: APP_NAME
         value: VeriDoc
-      # Set to the deployed backend public URL, e.g.:
-      # https://veridoc-api.onrender.com
+      # Set to deployed backend public URL, e.g.: https://veridoc-api.onrender.com
       - key: BACKEND_BASE_URL
         sync: false
       - key: API_V1_PREFIX

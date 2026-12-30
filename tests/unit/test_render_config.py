@@ -48,13 +48,20 @@ def test_settings_still_rejects_non_postgres_urls() -> None:
 
 @pytest.mark.unit
 def test_render_blueprint_and_start_script_integrity() -> None:
-    """Verify render.yaml uses sync: false for secrets and scripts/render_start.sh uses LF."""
+    """Verify render.yaml uses strictly free plans, no paid disks, sync: false secrets, and LF."""
     render_yaml = (_REPO_ROOT / "render.yaml").read_text(encoding="utf-8")
     assert 'postgresMajorVersion: "16"' in render_yaml
     assert "type: keyvalue" in render_yaml
     assert "healthCheckPath: /health/ready" in render_yaml
     assert "healthCheckPath: /_stcore/health" in render_yaml
-    assert "mountPath: /app/data" in render_yaml
+    assert "plan: free" in render_yaml
+    assert "plan: starter" not in render_yaml
+    assert "plan: standard" not in render_yaml
+    assert "plan: basic-" not in render_yaml
+    assert "\n    disk:" not in render_yaml
+    assert "mountPath:" not in render_yaml
+    assert "STORAGE_DIR" in render_yaml
+    assert "/tmp/veridoc_storage" in render_yaml
     assert "GEMINI_API_KEY" in render_yaml
     assert "AUTH_API_KEYS" in render_yaml
     assert "VERIDOC_API_KEY" in render_yaml

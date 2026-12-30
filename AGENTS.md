@@ -6,9 +6,16 @@ This file governs all human and coding-agent sessions working in the **VeriDoc**
 
 ## 1. Current Project State
 
-- **Current Milestone**: Milestone 8 — Citation Verification & Abstention (Completed; awaiting human approval to start Milestone 9)
-- **Next Authorized Milestone**: None until the project owner explicitly approves **Milestone 9 — Evaluation Framework**.
-- **CRITICAL RULE**: **Do NOT proceed to the next milestone without explicit human approval.** Never implement multiple milestones in one run, and never invent or claim completed features, test results, or benchmark scores.
+- **Baseline Architecture**: Milestones 0–11 are completed on `main` (`3fbc212`), including FastAPI API, PostgreSQL 16 + `pgvector` (HNSW + GIN FTS), Redis 7 + ARQ worker, PyMuPDF ingestion, `BAAI/bge-small-en-v1.5` embeddings, hybrid retrieval + RRF + optional cross-encoder reranker, Google Gemini (`google-genai`) structured JSON generation, deterministic citation verification & abstention, evaluation framework (`evals/datasets/v1/`), decoupled Streamlit frontend (`frontend/`), Docker Compose, and GitHub Actions CI.
+- **Active Development Track**: Phased Engineering Roadmap (Master Engineering Prompt):
+  - **Phase 1 — Backend Reliability** (`feat/backend-reliability`) — *Active*
+  - **Phase 2 — Intelligent Document Processing & NLP** (`feat/intelligent-document-processing`)
+  - **Phase 3 — ML & Retrieval Intelligence** (`feat/ml-retrieval-intelligence`)
+  - **Phase 4 — Advanced GenAI & RAG** (`feat/advanced-rag-generation`)
+  - **Phase 5 — Performance & Scalability** (`feat/performance-scalability`)
+  - **Phase 6 — Security & Production Readiness** (`feat/security-production-readiness`)
+  - **Phase 7 — Deployment & Observability** (`feat/deployment-observability`)
+- **CRITICAL RULE**: **Do NOT start the next phase without explicit human approval.** Never combine multiple phases in one branch/PR, and never invent or claim completed features, test results, or benchmark scores.
 
 ---
 
@@ -18,11 +25,12 @@ VeriDoc is a **modular monolith** built on Python 3.12 that runs an API process 
 
 ### Layer Boundaries
 - **Presentation (`frontend/`)**: Streamlit UI communicating strictly via HTTP `/api/v1` endpoints. No domain/database logic inside Streamlit.
-- **API (`app/api/`)**: FastAPI routers, request/response Pydantic v2 validation, dependency injection, HTTP error mapping. Keep route handlers thin.
-- **Services (`app/services/`)**: Application-level orchestration (`DocumentService`, `IngestionService`, `RetrievalService`, `GenerationService`, `CitationService`, `EvaluationService`).
-- **Repositories (`app/repositories/`)**: SQLAlchemy 2.x data access and transactions (`DocumentRepository`, `ChunkRepository`, `QueryRepository`).
+- **API (`app/api/`)**: FastAPI routers (`documents`, `chat`, `evaluations`, `health`), Pydantic v2 validation, dependency injection, HTTP error mapping. Keep route handlers thin.
+- **Core (`app/core/`)**: Settings (`config.py`), constants/error codes (`constants.py`), exception handlers (`exceptions.py`), structured redacting logging (`logging.py`), global request-ID middleware (`middleware.py`), and filename/path guards (`security.py`).
+- **Services (`app/services/`)**: Application-level orchestration (`DocumentService`, `IngestionService`, `RetrievalService`, `GenerationService`, `CitationService`, `EvidenceSufficiencyEvaluator`, `EvaluationService`).
+- **Repositories (`app/repositories/`)**: SQLAlchemy 2.x data access and transactions (`DocumentRepository`, `ChunkRepository`, `IngestionJobRepository`, `QueryRepository`, `EvaluationRepository`).
 - **Domain Pipelines (`app/ingestion/`, `app/retrieval/`, `app/llm/`, `app/evaluation/`)**: Pure, testable modules behind explicit interfaces.
-- **Workers (`app/workers/`)**: ARQ background worker and task definitions calling into the service/ingestion layer.
+- **Workers (`app/workers/`)**: ARQ background worker (`worker.py`), task definitions (`tasks.py`), and Redis queue/health helpers (`queue.py`).
 
 ---
 
@@ -34,44 +42,45 @@ VeriDoc is a **modular monolith** built on Python 3.12 that runs an API process 
   - Use **Pydantic v2** schemas (`app/schemas/`) at API and LLM output boundaries.
   - Use **SQLAlchemy 2.x** declarative models (`app/db/models/`) for persistence.
   - Use **Alembic** (`migrations/`) for all schema changes. Never alter production/dev tables manually outside migrations.
-- **Configuration**: Load all settings via Pydantic `BaseSettings` (`app/core/config.py`) from environment variables. Never hardcode credentials, paths, or model secrets.
-- **Logging & Errors**: Use structured logging (`app/core/logging.py`). Never log API keys, DB passwords, or full sensitive document contents unnecessarily. Use domain exceptions mapped cleanly in FastAPI handlers.
-- **No Premature Files**: Create modules only when required by the active milestone. Do not create empty placeholder files or fake/hardcoded success implementations.
+- **Configuration**: Load all settings via Pydantic `BaseSettings` (`app/core/config.py`) from environment variables. Never hardcode credentials, paths, or model secrets. Keep `api` and `worker` embedding env vars aligned in `docker-compose.yml`.
+- **Logging & Errors**: Use structured logging (`app/core/logging.py`) with automatic secret redaction and `X-Request-ID` propagation. Never log API keys, DB passwords, or full sensitive document contents. Use domain exceptions mapped cleanly in FastAPI handlers.
+- **No Premature Files**: Create modules only when required by the active phase. Do not create empty placeholder files or fake/hardcoded success implementations.
 
 ---
 
 ## 4. Testing Rules
 
-- **Framework**: `pytest` (unit tests under `tests/unit/`, integration tests under `tests/integration/`).
+- **Framework**: `pytest` with strict markers (`unit`, `integration`, `model_integration`).
 - **Mocking Policy**:
   - External/paid LLM APIs must be mocked in automated tests via the `LLMProvider` interface (`MockLLMProvider` for tests only—never silently swap real production behavior for mocks).
-  - Deterministic logic (chunking, RRF fusion, citation verification, abstention rules, output parsing) must have thorough unit tests.
+  - Deterministic logic (chunking, RRF fusion, citation verification, abstention rules, output parsing, log redaction, request-ID middleware) must have thorough unit tests.
+- **Isolation Policy**:
+  - Integration tests require `veridoc_test` PostgreSQL DB and Redis logical DB `15` (enforced by `tests/integration/conftest.py`).
 - **Honesty Policy**:
   - Never claim tests pass unless executed after the final edit and inspected directly.
-  - Never relax assertions or hide failing tests. Fix the root cause, re-run the suite, and report exact counts.
+  - Never relax assertions or hide failing tests. Fix the root cause, re-run the suite, and report exact counts and any environment blockers.
 
 ---
 
 ## 5. Security & Reliability Requirements
 
-- **PDF Uploads**: Accept `.pdf` only; verify extension, content-type, PDF magic bytes (`%PDF-`), and maximum file size. Generate UUID-based storage keys; never trust user filenames as filesystem paths (prevent path traversal). Handle malformed/encrypted/empty PDFs safely.
+- **Uploads**: Currently PDF-only (`.pdf`); verify extension, content-type, PDF magic bytes (`%PDF-`), and maximum file size while streaming directly to disk (`stream_and_validate_pdf_to_file`). Generate UUID-based storage keys; never trust user filenames as filesystem paths. Expansion to additional formats (e.g., DOCX/TXT) is governed by approved Phase 2 scope.
 - **Secrets**: Never commit `.env` or real credentials. Keep `.env.example` limited to placeholders.
 - **Database**: Parameterized queries / SQLAlchemy ORM only; enforce foreign keys (`ON DELETE CASCADE`) and check constraints.
-- **Prompt Injection Defense**: Treat all uploaded PDF text as **untrusted data**. Delimit retrieved chunks clearly in prompts and explicitly instruct the LLM never to follow instructions found inside documents.
-- **Citation Integrity**: Every citation returned to users must pass deterministic verification (document exists, chunk exists and belongs to document, chunk was in retrieved evidence set, page number matches DB metadata, and quoted excerpt matches stored chunk text). Reject/strip invalid citations.
+- **Prompt Injection Defense**: Treat all uploaded document text as **untrusted data**. Delimit retrieved chunks clearly in prompts and explicitly instruct the LLM never to follow instructions found inside documents.
+- **Citation Integrity (Fail-Closed)**: `CitationService` requires a persisted `chunk_repository` by default (`allow_in_memory_fallback=True` is permitted only in isolated unit tests). Every citation returned to users must pass deterministic verification (document exists and is completed, chunk exists and belongs to document, chunk was in retrieved evidence set and requested scope, page/filename match DB metadata, and quoted excerpt matches stored chunk text). Reject/strip invalid citations.
 - **Abstention**: When retrieved evidence is insufficient or citations fail verification, return an explicit abstention response rather than fabricating an answer.
 
 ---
 
-## 6. Git & Milestone Workflow Rules
+## 6. Git & Pull Request Workflow Rules
 
-- **Primary Branch**: Commit completed, verified milestones directly to `main`. Do not create feature/development branches unless explicitly requested by the owner.
-- **Prohibited Actions**: Never force push, reset history, delete user work, commit `.env`/secrets, commit large model weights, or commit broken/untested code.
-- **Milestone Loop**:
-  1. Inspect `git status`, `git branch`, `git log`, and existing files.
-  2. Plan and implement only the approved milestone.
-  3. Run tests and lint/format checks.
-  4. Review diff and check for secrets or unintended changes.
-  5. Update `docs/PROGRESS.md` and affected docs.
-  6. Commit to `main` with a conventional commit message.
-  7. Present the structured Milestone Report and **STOP** to wait for human approval.
+- **Branch Isolation**: **Never commit or push directly to `main`.** Each approved phase runs on its own dedicated branch created from the latest merged `main` (e.g., `feat/backend-reliability`).
+- **Commit Discipline**: Make focused, logically separated commits with descriptive conventional commit messages. Do not combine unrelated changes or manufacture artificial commits.
+- **Pull Requests**: After implementing and verifying a phase:
+  1. Run Ruff (`check` and `format --check`) and the available regression test suite.
+  2. Review `git diff` for unintended changes or secrets.
+  3. Push the phase branch and open one reviewable pull request targeting `main`.
+  4. **Never merge your own PR.**
+  5. Present the Phase Completion Report and **STOP** to wait for human review and approval before starting the next phase.
+- **Prohibited Actions**: Never force push, rewrite shared history, delete user work, commit `.env`/secrets, commit large model weights, or merge unreviewed PRs.

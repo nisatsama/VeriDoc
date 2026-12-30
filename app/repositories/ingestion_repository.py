@@ -14,6 +14,8 @@ from app.db.models.chunk import DocumentChunk
 from app.db.models.document import Document
 from app.db.models.ingestion_job import IngestionJob
 from app.ingestion.chunker import DocumentChunkData
+from app.ingestion.models import DocumentMetadata
+from app.nlp.models import NLPEnrichmentResult
 
 
 class ClaimStatus(StrEnum):
@@ -121,6 +123,11 @@ class IngestionJobRepository:
         page_count: int,
         chunks: Sequence[DocumentChunkData],
         embeddings: Sequence[Sequence[float]],
+        source_format: str | None = None,
+        metadata: DocumentMetadata | None = None,
+        enrichment: NLPEnrichmentResult | None = None,
+        section_count: int = 0,
+        table_count: int = 0,
     ) -> bool:
         """Atomically replace chunks and transition document and job to COMPLETED."""
         if len(chunks) != len(embeddings):
@@ -162,12 +169,38 @@ class IngestionJobRepository:
                         page_number=chunk.page_number,
                         chunk_index=chunk.chunk_index,
                         token_count=chunk.token_count,
+                        section_title=chunk.section_title,
+                        section_level=chunk.section_level,
                         embedding=[float(x) for x in vector],
                     )
                 )
 
             doc.status = DocumentStatus.COMPLETED.value
             doc.page_count = page_count
+            if source_format is not None:
+                doc.source_format = source_format
+            if metadata is not None:
+                doc.title = metadata.title
+                doc.author = metadata.author
+                doc.structure_metadata = {
+                    "section_count": section_count,
+                    "table_count": table_count,
+                    "subject": metadata.subject,
+                    "keywords_raw": list(metadata.keywords_raw),
+                    "extra": dict(metadata.extra),
+                }
+            if enrichment is not None:
+                doc.language = enrichment.language
+                doc.category = enrichment.category
+                doc.category_confidence = enrichment.category_confidence
+                doc.summary = enrichment.summary
+                doc.keywords = [kp.model_dump() for kp in enrichment.keywords]
+                doc.entities = [ent.model_dump() for ent in enrichment.entities]
+                doc.nlp_metadata = {
+                    "language_confidence": enrichment.language_confidence,
+                    "methods": dict(enrichment.methods),
+                    "warnings": list(enrichment.warnings),
+                }
 
             job.status = IngestionJobStatus.COMPLETED.value
             job.completed_at = now

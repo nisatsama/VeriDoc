@@ -5,12 +5,13 @@ import io
 from pathlib import Path
 
 import pytest
-from app.core.constants import ErrorCode
+from app.core.constants import DOCX_CONTENT_TYPE, ErrorCode
 from app.core.exceptions import BadRequestError, PayloadTooLargeError
 from app.services.document_service import (
     read_and_validate_pdf,
     resolve_safe_storage_path,
     sanitize_filename,
+    stream_and_validate_document_to_file,
     stream_and_validate_pdf_to_file,
 )
 from fastapi import UploadFile
@@ -171,3 +172,57 @@ async def test_stream_and_validate_pdf_to_file_streams_and_cleans_up_failures(
             )
         assert exc_info.value.code == expected_code
         assert not bad_target.exists()
+
+
+@pytest.mark.unit
+async def test_stream_and_validate_document_supports_docx_and_txt(tmp_path: Path) -> None:
+    """Multi-format streaming accepts valid DOCX/TXT and rejects binary/bad-header/unsupported."""
+    docx_target = tmp_path / "doc.docx"
+    docx_bytes = b"PK\x03\x04fake-docx-zip-content"
+    name, size, _sha, mime, fmt = await stream_and_validate_document_to_file(
+        _make_upload_file("report.docx", docx_bytes, DOCX_CONTENT_TYPE),
+        target_path=docx_target,
+        max_size_bytes=1024,
+    )
+    assert (name, size, mime, fmt) == ("report.docx", len(docx_bytes), DOCX_CONTENT_TYPE, "docx")
+    assert docx_target.exists()
+
+    txt_target = tmp_path / "notes.txt"
+    txt_bytes = b"Plain text document content."
+    name, size, _sha, mime, fmt = await stream_and_validate_document_to_file(
+        _make_upload_file("notes.txt", txt_bytes, "text/plain"),
+        target_path=txt_target,
+        max_size_bytes=1024,
+    )
+    assert (name, size, mime, fmt) == ("notes.txt", len(txt_bytes), "text/plain", "txt")
+    assert txt_target.exists()
+
+    bad_docx = tmp_path / "bad.docx"
+    with pytest.raises(BadRequestError) as docx_exc:
+        await stream_and_validate_document_to_file(
+            _make_upload_file("bad.docx", b"NOT_A_ZIP_ARCHIVE", DOCX_CONTENT_TYPE),
+            target_path=bad_docx,
+            max_size_bytes=1024,
+        )
+    assert docx_exc.value.code == ErrorCode.INVALID_DOCX
+    assert not bad_docx.exists()
+
+    bin_txt = tmp_path / "bin.txt"
+    with pytest.raises(BadRequestError) as txt_exc:
+        await stream_and_validate_document_to_file(
+            _make_upload_file("bin.txt", b"abc\x00def", "text/plain"),
+            target_path=bin_txt,
+            max_size_bytes=1024,
+        )
+    assert txt_exc.value.code == ErrorCode.INVALID_TXT
+    assert not bin_txt.exists()
+
+    csv_target = tmp_path / "bad.csv"
+    with pytest.raises(BadRequestError) as csv_exc:
+        await stream_and_validate_document_to_file(
+            _make_upload_file("bad.csv", b"a,b\n1,2\n", "text/csv"),
+            target_path=csv_target,
+            max_size_bytes=1024,
+        )
+    assert csv_exc.value.code == ErrorCode.INVALID_FILE_TYPE
+    assert not csv_target.exists()

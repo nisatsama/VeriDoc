@@ -2,10 +2,22 @@
 
 import uuid
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import BigInteger, CheckConstraint, DateTime, Index, Integer, String, desc, func
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy import (
+    BigInteger,
+    CheckConstraint,
+    DateTime,
+    Float,
+    Index,
+    Integer,
+    String,
+    Text,
+    desc,
+    func,
+    text,
+)
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.constants import DocumentStatus
@@ -43,6 +55,42 @@ class Document(Base):
         server_default=DocumentStatus.QUEUED.value,
     )
     page_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    source_format: Mapped[str] = mapped_column(
+        String(16),
+        nullable=False,
+        default="pdf",
+        server_default="pdf",
+    )
+    title: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    author: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    language: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    category: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    category_confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
+    summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    keywords: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=list,
+        server_default=text("'[]'::jsonb"),
+    )
+    entities: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=list,
+        server_default=text("'[]'::jsonb"),
+    )
+    structure_metadata: Mapped[dict[str, Any]] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=dict,
+        server_default=text("'{}'::jsonb"),
+    )
+    nlp_metadata: Mapped[dict[str, Any]] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=dict,
+        server_default=text("'{}'::jsonb"),
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
@@ -78,6 +126,12 @@ class Document(Base):
             "status IN ('QUEUED', 'PROCESSING', 'COMPLETED', 'FAILED')",
             name="status_valid",
         ),
+        CheckConstraint(
+            "source_format IN ('pdf', 'docx', 'txt')",
+            name="source_format_valid",
+        ),
         Index("ux_documents_checksum", "checksum", unique=True),
         Index("ix_documents_status_created_at", "status", desc("created_at")),
+        Index("ix_documents_category", "category"),
+        Index("ix_documents_source_format", "source_format"),
     )

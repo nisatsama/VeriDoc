@@ -46,10 +46,9 @@ Checks API liveness and downstream readiness (PostgreSQL and Redis).
 ## 3. Document Endpoints (`/api/v1/documents`)
 
 ### `POST /api/v1/documents/upload`
-Uploads a PDF document, stores it safely, creates `documents` and `ingestion_jobs` records in `QUEUED` state, and (starting in Milestone 5) dispatches an asynchronous ARQ ingestion job via Redis.
-*(In Milestone 2, before Redis/ARQ is wired in Milestone 5, the endpoint persists the validated file and `QUEUED` database records without executing background ingestion.)*
+Uploads a PDF, DOCX, or TXT document, stores it safely, creates `documents` and `ingestion_jobs` records in `QUEUED` state, and dispatches an asynchronous ARQ ingestion job via Redis (parse → structure detection → optional fault-isolated NLP enrichment → chunking → embedding → PostgreSQL/`pgvector`).
 
-- **Request**: `multipart/form-data` with field `file` (`.pdf`, valid PDF header `%PDF-`, size `<= MAX_UPLOAD_SIZE_MB`).
+- **Request**: `multipart/form-data` with field `file` (`.pdf`, `.docx`, or `.txt`, format-specific header/content validation, size `<= MAX_UPLOAD_SIZE_MB`).
 - **Response `202 Accepted`** (or `201 Created` when synchronous pre-queue step succeeds; standardized on **`202 Accepted`** since ingestion is asynchronous):
 ```json
 {
@@ -63,7 +62,7 @@ Uploads a PDF document, stores it safely, creates `documents` and `ingestion_job
 }
 ```
 - **Error Responses**:
-  - `400 Bad Request` (`INVALID_FILE_TYPE`, `INVALID_PDF_HEADER`, `EMPTY_FILE`)
+  - `400 Bad Request` (`INVALID_FILE_TYPE`, `INVALID_PDF_HEADER`, `INVALID_DOCX`, `INVALID_TXT`, `EMPTY_FILE`)
   - `409 Conflict` (`DUPLICATE_DOCUMENT`, includes existing `document_id` in `details`)
   - `413 Content Too Large` (`FILE_TOO_LARGE`)
 
@@ -82,6 +81,17 @@ Returns the document library ordered by `created_at DESC`.
       "content_type": "application/pdf",
       "status": "COMPLETED",
       "page_count": 14,
+      "source_format": "pdf",
+      "title": "HR Policy 2026",
+      "author": null,
+      "language": "en",
+      "category": "hr_policy",
+      "category_confidence": 0.72,
+      "summary": "Extractive grounded summary...",
+      "keywords": [{"phrase": "annual leave", "score": 0.42}],
+      "entities": [{"text": "HR-2026-014", "label": "IDENTIFIER", "count": 2}],
+      "structure_metadata": {"section_count": 4, "table_count": 1},
+      "nlp_metadata": {"language_confidence": 0.99, "methods": {}, "warnings": []},
       "created_at": "2026-12-02T09:00:00Z",
       "updated_at": "2026-12-02T09:00:04Z"
     }

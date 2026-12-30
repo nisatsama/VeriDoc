@@ -127,6 +127,10 @@ services:
       EMBEDDING_DEVICE: ${EMBEDDING_DEVICE:-}
       CHUNK_SIZE_CHARS: ${CHUNK_SIZE_CHARS:-1000}
       CHUNK_OVERLAP_CHARS: ${CHUNK_OVERLAP_CHARS:-150}
+      NLP_ENRICHMENT_ENABLED: ${NLP_ENRICHMENT_ENABLED:-true}
+      NLP_MAX_KEYPHRASES: ${NLP_MAX_KEYPHRASES:-10}
+      NLP_MAX_ENTITIES: ${NLP_MAX_ENTITIES:-100}
+      NLP_SUMMARY_SENTENCES: ${NLP_SUMMARY_SENTENCES:-3}
     volumes:
       - veridoc_storage:/app/storage
       - veridoc_hf_cache:/app/.cache/huggingface

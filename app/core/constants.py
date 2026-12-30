@@ -37,6 +37,10 @@ class ErrorCode(StrEnum):
     PDF_CORRUPTED = "PDF_CORRUPTED"
     PDF_ENCRYPTED = "PDF_ENCRYPTED"
     PDF_EMPTY = "PDF_EMPTY"
+    DOCUMENT_CORRUPTED = "DOCUMENT_CORRUPTED"
+    DOCUMENT_EMPTY = "DOCUMENT_EMPTY"
+    INVALID_DOCX = "INVALID_DOCX"
+    INVALID_TXT = "INVALID_TXT"
     EMBEDDING_ERROR = "EMBEDDING_ERROR"
     QUEUE_UNAVAILABLE = "QUEUE_UNAVAILABLE"
     DOCUMENT_NOT_READY = "DOCUMENT_NOT_READY"
@@ -51,8 +55,21 @@ class ErrorCode(StrEnum):
 
 
 PDF_MAGIC_BYTES = b"%PDF-"
+DOCX_MAGIC_BYTES = b"PK\x03\x04"
 ALLOWED_PDF_EXTENSIONS = (".pdf",)
 ALLOWED_PDF_CONTENT_TYPES = ("application/pdf",)
+DOCX_CONTENT_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+ALLOWED_DOCUMENT_EXTENSIONS = (".pdf", ".docx", ".txt")
+ALLOWED_DOCUMENT_CONTENT_TYPES = (
+    "application/pdf",
+    DOCX_CONTENT_TYPE,
+    "text/plain",
+)
+EXTENSION_TO_FORMAT: dict[str, str] = {
+    ".pdf": "pdf",
+    ".docx": "docx",
+    ".txt": "txt",
+}
 
 
 class LLMProviderName(StrEnum):

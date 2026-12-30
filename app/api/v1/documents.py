@@ -22,13 +22,13 @@ router = APIRouter(prefix="/documents", tags=["documents"])
     "/upload",
     response_model=DocumentUploadResponse,
     status_code=status.HTTP_202_ACCEPTED,
-    summary="Upload a PDF document and persist initial QUEUED records",
+    summary="Upload a PDF, DOCX, or TXT document and persist initial QUEUED records",
 )
 async def upload_document(
     file: Annotated[UploadFile, File(...)],
     service: Annotated[DocumentService, Depends(get_document_service)],
 ) -> DocumentUploadResponse:
-    """Validate and store a PDF, creating document and ingestion-job rows."""
+    """Validate and store a PDF, DOCX, or TXT document, creating QUEUED rows."""
     return await service.upload_document(file)
 
 

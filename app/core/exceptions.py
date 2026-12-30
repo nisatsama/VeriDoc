@@ -161,6 +161,38 @@ class CorruptedPDFError(PDFParsingError):
         super().__init__(message, code=ErrorCode.PDF_CORRUPTED)
 
 
+class DocumentParsingError(VeriDocError):
+    """Base error raised when extracting text from non-PDF documents fails."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: str = ErrorCode.DOCUMENT_CORRUPTED,
+        details: Any = None,
+    ) -> None:
+        super().__init__(
+            message,
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            code=code,
+            details=details,
+        )
+
+
+class EmptyDocumentError(DocumentParsingError):
+    """Raised when a document contains no extractable text."""
+
+    def __init__(self, message: str = "Document contains no extractable text.") -> None:
+        super().__init__(message, code=ErrorCode.DOCUMENT_EMPTY)
+
+
+class CorruptedDocumentError(DocumentParsingError):
+    """Raised when a document file is malformed, binary, or unreadable."""
+
+    def __init__(self, message: str = "Document file is corrupted or unreadable.") -> None:
+        super().__init__(message, code=ErrorCode.DOCUMENT_CORRUPTED)
+
+
 class EmbeddingError(VeriDocError):
     """Raised when embedding generation fails or produces invalid vectors."""
 

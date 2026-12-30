@@ -11,8 +11,8 @@ This file governs all human and coding-agent sessions working in the **VeriDoc**
   - **Phase 1 — Backend Reliability** (`feat/backend-reliability`) — *Merged (`0be062f`)*
   - **Phase 2 — Intelligent Document Processing & NLP** (`feat/intelligent-document-processing`) — *Merged (`19126b0`)*
   - **Phase 3 — ML & Retrieval Intelligence** (`feat/ml-retrieval-intelligence`) — *Merged (`d02af15`)*
-  - **Phase 4 — Advanced GenAI & RAG** (`feat/advanced-rag-generation`) — *Active*
-  - **Phase 5 — Performance & Scalability** (`feat/performance-scalability`)
+  - **Phase 4 — Advanced GenAI & RAG** (`feat/advanced-rag-generation`) — *Merged (`803d8a4`)*
+  - **Phase 5 — Performance & Scalability** (`feat/performance-scalability`) — *Active*
   - **Phase 6 — Security & Production Readiness** (`feat/security-production-readiness`)
   - **Phase 7 — Deployment & Observability** (`feat/deployment-observability`)
 - **CRITICAL RULE**: **Do NOT start the next phase without explicit human approval.** Never combine multiple phases in one branch/PR, and never invent or claim completed features, test results, or benchmark scores.

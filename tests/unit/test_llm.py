@@ -31,6 +31,7 @@ from app.llm.providers.gemini import GeminiLLMProvider
 from app.llm.providers.mock import MockLLMProvider
 from app.retrieval.models import RetrievedChunk
 from app.schemas.chat import ChatQueryRequest
+from app.services.citation_service import CitationService
 from app.services.generation_service import GenerationService
 from app.services.retrieval_service import RetrievalResult
 from google.genai import errors as genai_errors
@@ -421,6 +422,7 @@ async def test_generation_service_success_empty_retrieval_and_failure_logging() 
         llm_provider=mock_llm,
         query_repository=query_repo,  # type: ignore[arg-type]
         settings=settings,
+        citation_service=CitationService(allow_in_memory_fallback=True),
     )
     resp = await service.answer_question(
         ChatQueryRequest(question="When do backups run?"),
@@ -450,6 +452,7 @@ async def test_generation_service_success_empty_retrieval_and_failure_logging() 
         llm_provider=empty_llm,
         query_repository=empty_repo,  # type: ignore[arg-type]
         settings=settings,
+        citation_service=CitationService(allow_in_memory_fallback=True),
     )
     empty_resp = await empty_service.answer_question(ChatQueryRequest(question="Unknown topic"))
     assert empty_resp.status == AnswerStatus.INSUFFICIENT_EVIDENCE
@@ -467,6 +470,7 @@ async def test_generation_service_success_empty_retrieval_and_failure_logging() 
         llm_provider=bad_llm,
         query_repository=bad_repo,  # type: ignore[arg-type]
         settings=settings,
+        citation_service=CitationService(allow_in_memory_fallback=True),
     )
     with pytest.raises(LLMOutputValidationError):
         await bad_service.answer_question(ChatQueryRequest(question="When do backups run?"))
@@ -482,6 +486,7 @@ async def test_generation_service_success_empty_retrieval_and_failure_logging() 
         llm_provider=MockLLMProvider(),
         query_repository=failing_repo,  # type: ignore[arg-type]
         settings=settings,
+        citation_service=CitationService(allow_in_memory_fallback=True),
     )
     with pytest.raises(RuntimeError, match="Simulated database write failure"):
         await failing_service.answer_question(ChatQueryRequest(question="When do backups run?"))

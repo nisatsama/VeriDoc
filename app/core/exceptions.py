@@ -50,6 +50,62 @@ class BadRequestError(VeriDocError):
         )
 
 
+class UnauthorizedError(VeriDocError):
+    """Raised when authentication is required and missing or invalid."""
+
+    def __init__(
+        self,
+        message: str = "Authentication required.",
+        *,
+        code: str = ErrorCode.UNAUTHORIZED,
+        details: Any = None,
+    ) -> None:
+        super().__init__(
+            message,
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            code=code,
+            details=details,
+        )
+
+
+class ForbiddenError(VeriDocError):
+    """Raised when an authenticated caller lacks permission for a resource."""
+
+    def __init__(
+        self,
+        message: str = "Access denied.",
+        *,
+        code: str = ErrorCode.FORBIDDEN,
+        details: Any = None,
+    ) -> None:
+        super().__init__(
+            message,
+            status_code=status.HTTP_403_FORBIDDEN,
+            code=code,
+            details=details,
+        )
+
+
+class RateLimitExceededError(VeriDocError):
+    """Raised when a client exceeds the configured API rate limit."""
+
+    def __init__(
+        self,
+        message: str = "Rate limit exceeded. Please retry later.",
+        *,
+        retry_after_seconds: int = 60,
+        code: str = ErrorCode.RATE_LIMITED,
+        details: Any = None,
+    ) -> None:
+        self.retry_after_seconds = max(1, int(retry_after_seconds))
+        super().__init__(
+            message,
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            code=code,
+            details=details,
+        )
+
+
 class NotFoundError(VeriDocError):
     """Raised when a requested resource does not exist."""
 
@@ -316,6 +372,7 @@ def _error_json_response(
     message: str,
     details: Any = None,
     request_id: str | None = None,
+    extra_headers: dict[str, str] | None = None,
 ) -> JSONResponse:
     """Build a JSONResponse adhering to the standardized ErrorResponse envelope."""
     body = ErrorResponse(
@@ -325,8 +382,16 @@ def _error_json_response(
             details=details,
         )
     )
-    headers = {REQUEST_ID_HEADER: request_id} if request_id else None
-    return JSONResponse(status_code=status_code, content=body.model_dump(), headers=headers)
+    headers: dict[str, str] = {}
+    if request_id:
+        headers[REQUEST_ID_HEADER] = request_id
+    if extra_headers:
+        headers.update(extra_headers)
+    return JSONResponse(
+        status_code=status_code,
+        content=body.model_dump(),
+        headers=headers or None,
+    )
 
 
 async def veridoc_exception_handler(request: Request, exc: VeriDocError) -> JSONResponse:
@@ -342,12 +407,18 @@ async def veridoc_exception_handler(request: Request, exc: VeriDocError) -> JSON
             "method": request.method,
         },
     )
+    extra_headers: dict[str, str] | None = None
+    if isinstance(exc, RateLimitExceededError):
+        extra_headers = {"Retry-After": str(exc.retry_after_seconds)}
+    elif isinstance(exc, UnauthorizedError):
+        extra_headers = {"WWW-Authenticate": "Bearer"}
     return _error_json_response(
         status_code=exc.status_code,
         code=exc.code,
         message=exc.message,
         details=exc.details,
         request_id=request_id,
+        extra_headers=extra_headers,
     )
 
 

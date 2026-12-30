@@ -40,9 +40,30 @@ class Settings(BaseSettings):
     db_connect_timeout_seconds: Annotated[float, Field(gt=0.0, le=60.0)] = 5.0
 
     cors_origins: list[str] = Field(default_factory=lambda: ["http://localhost:8501"])
+    cors_allow_methods: list[str] = Field(
+        default_factory=lambda: ["GET", "POST", "DELETE", "OPTIONS"]
+    )
+    cors_allow_headers: list[str] = Field(
+        default_factory=lambda: ["Content-Type", "X-API-Key", "Authorization", "X-Request-ID"]
+    )
+
+    auth_enabled: bool = Field(default=False)
+    auth_api_keys: SecretStr | None = Field(default=None)
+
+    rate_limit_enabled: bool = Field(default=False)
+    rate_limit_requests_per_minute: Annotated[int, Field(ge=1, le=10000)] = 60
+    rate_limit_upload_requests_per_minute: Annotated[int, Field(ge=1, le=1000)] = 10
+    rate_limit_fail_open: bool = Field(default=True)
+    audit_log_enabled: bool = Field(default=True)
 
     storage_dir: Path = Field(default=Path("storage"))
     max_upload_size_mb: Annotated[int, Field(ge=1, le=200)] = 20
+    max_pdf_pages: Annotated[int, Field(ge=1, le=5000)] = 500
+    docx_max_uncompressed_bytes: Annotated[
+        int, Field(ge=1024 * 1024, le=1024 * 1024 * 1024)
+    ] = 100 * 1024 * 1024
+    docx_max_compression_ratio: Annotated[int, Field(ge=1, le=1000)] = 100
+    docx_max_archive_entries: Annotated[int, Field(ge=1, le=10000)] = 1000
     embedding_model_name: str = Field(default="BAAI/bge-small-en-v1.5", min_length=1)
     embedding_dimension: Annotated[int, Field(ge=1)] = 384
     embedding_batch_size: Annotated[int, Field(ge=1, le=256)] = 32
@@ -94,6 +115,33 @@ class Settings(BaseSettings):
     eval_stale_timeout_seconds: Annotated[int, Field(ge=5, le=86400)] = 300
     eval_heartbeat_interval_seconds: Annotated[float, Field(gt=0.0, le=300.0)] = 60.0
     eval_faithfulness_enabled: bool = Field(default=False)
+
+    @field_validator("auth_api_keys")
+    @classmethod
+    def normalize_auth_api_keys(cls, value: SecretStr | None) -> SecretStr | None:
+        """Treat blank auth API key strings as unset."""
+        if value is None:
+            return None
+        stripped = value.get_secret_value().strip()
+        if not stripped:
+            return None
+        return SecretStr(stripped)
+
+    def security_posture_warnings(self) -> list[str]:
+        """Return non-fatal warnings when running production with relaxed security defaults."""
+        warnings: list[str] = []
+        if self.app_env == Environment.PRODUCTION:
+            if self.app_debug:
+                warnings.append("APP_DEBUG is enabled in production.")
+            if not self.auth_enabled:
+                warnings.append("AUTH_ENABLED is false in production; API endpoints are open.")
+            elif self.auth_api_keys is None:
+                warnings.append("AUTH_ENABLED is true but AUTH_API_KEYS is empty.")
+            if not self.rate_limit_enabled:
+                warnings.append("RATE_LIMIT_ENABLED is false in production.")
+            if "*" in self.cors_origins:
+                warnings.append("CORS_ORIGINS contains wildcard '*' in production.")
+        return warnings
 
     @field_validator("gemini_api_key")
     @classmethod

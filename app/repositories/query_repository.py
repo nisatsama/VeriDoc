@@ -1,10 +1,11 @@
-"""Data access repository for operational query logs."""
+"""Data access repository for operational query logs and conversation history."""
 
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.constants import QueryLogStatus
 from app.db.models.query_log import QueryLog
 
 
@@ -33,6 +34,51 @@ class QueryRepository:
             select(QueryLog).order_by(QueryLog.created_at.desc(), QueryLog.id.desc()).limit(limit)
         )
         return list((await self._session.execute(stmt)).scalars().all())
+
+    async def list_by_conversation(
+        self,
+        conversation_id: str,
+        *,
+        limit: int = 6,
+    ) -> list[QueryLog]:
+        """Return recent non-failed turns for a conversation ordered oldest first."""
+        stmt = (
+            select(QueryLog)
+            .where(
+                QueryLog.conversation_id == conversation_id,
+                QueryLog.status != QueryLogStatus.FAILED.value,
+            )
+            .order_by(QueryLog.created_at.desc(), QueryLog.id.desc())
+            .limit(limit)
+        )
+        rows = list((await self._session.execute(stmt)).scalars().all())
+        rows.reverse()
+        return rows
+
+    async def list_history(
+        self,
+        *,
+        conversation_id: str | None = None,
+        limit: int = 20,
+        offset: int = 0,
+    ) -> tuple[list[QueryLog], int]:
+        """Return paginated query history (newest first) with total count."""
+        filters = []
+        if conversation_id is not None:
+            filters.append(QueryLog.conversation_id == conversation_id)
+
+        count_stmt = select(func.count(QueryLog.id)).where(*filters)
+        total = int((await self._session.scalar(count_stmt)) or 0)
+
+        items_stmt = (
+            select(QueryLog)
+            .where(*filters)
+            .order_by(QueryLog.created_at.desc(), QueryLog.id.desc())
+            .limit(limit)
+            .offset(offset)
+        )
+        rows = list((await self._session.execute(items_stmt)).scalars().all())
+        return rows, total
 
     async def rollback(self) -> None:
         """Roll back the active session transaction."""

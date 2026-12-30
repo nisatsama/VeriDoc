@@ -190,3 +190,10 @@ def get_evaluation_repository(
 ) -> EvaluationRepository:
     """Construct a request-scoped EvaluationRepository for read-only result queries."""
     return EvaluationRepository(session=session)
+
+
+def get_query_repository(
+    session: Annotated[AsyncSession, Depends(get_db)],
+) -> QueryRepository:
+    """Construct a request-scoped QueryRepository for chat history lookups."""
+    return QueryRepository(session=session)

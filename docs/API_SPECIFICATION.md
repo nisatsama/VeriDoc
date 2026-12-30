@@ -149,6 +149,9 @@ Answers a natural-language question grounded in completed uploaded documents.
   - `document_ids`: optional list of UUIDs; if omitted or empty, searches across all `COMPLETED` documents.
   - `top_k`: optional integer (`1..20`, default from config).
   - `use_reranker`: optional boolean (default `false`).
+  - `conversation_id`: optional safe session identifier (`^[A-Za-z0-9._:-]{1,64}$`) enabling follow-up history loading and persistence.
+  - `retrieval_mode`: optional strategy (`lexical`, `vector`, `hybrid`, `hybrid_rerank`).
+  - `categories`, `source_formats`, `languages`, `section_query`: optional metadata-aware retrieval filters.
 
 - **Response `200 OK` (Milestone 8 — Verified Citations & Evidence-Based Abstention)**:
 ```json
@@ -215,9 +218,11 @@ Answers a natural-language question grounded in completed uploaded documents.
   - `503 Service Unavailable` (`LLM_CONFIG_ERROR` when `GEMINI_API_KEY` is missing or authentication fails)
   - `504 Gateway Timeout` (`LLM_TIMEOUT` when upstream LLM call exceeds `LLM_TIMEOUT_SECONDS`)
 
-### `GET /api/v1/chat/history` *(Not Implemented / Deferred)*
-- Persistent cross-session Q&A history retrieval is **not implemented** on the backend in the current release (`app/api/v1/chat.py` exposes only `POST /api/v1/chat/query`).
-- Query telemetry continues to be stored in `query_logs` (`POST /api/v1/chat/query`), while the Streamlit **Ask Documents** view manages interactive conversation turns in `st.session_state`.
+### `GET /api/v1/chat/history`
+Returns paginated persisted Q&A turns from `query_logs`, ordered newest first.
+
+- **Query Parameters**: `conversation_id` (optional safe string filter), `limit` (default `20`, max `100`), `offset` (default `0`).
+- **Response `200 OK`**: `{ "items": [...], "total": <int>, "limit": <int>, "offset": <int> }`, where each item contains `query_id`, `request_id`, `conversation_id`, `question`, `answer`, `abstained`, `citations`, `status`, `provider`, `model`, `latency_ms`, and `created_at`.
 
 ---
 

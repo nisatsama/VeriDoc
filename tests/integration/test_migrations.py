@@ -94,6 +94,7 @@ async def test_pgvector_extension_and_core_tables_exist(db_engine: AsyncEngine) 
         )
         doc_cols = {row[0] for row in doc_cols_res.fetchall()}
         assert {
+            "owner_id",
             "source_format",
             "title",
             "author",
@@ -106,6 +107,12 @@ async def test_pgvector_extension_and_core_tables_exist(db_engine: AsyncEngine) 
             "structure_metadata",
             "nlp_metadata",
         }.issubset(doc_cols)
+
+        doc_idx_res = await conn.execute(
+            text("SELECT indexname FROM pg_indexes WHERE tablename = 'documents'")
+        )
+        doc_indexes = {row[0] for row in doc_idx_res.fetchall()}
+        assert {"ix_documents_owner_id", "ux_documents_owner_checksum"}.issubset(doc_indexes)
 
         chunk_cols_res = await conn.execute(
             text(
@@ -143,7 +150,8 @@ async def test_pgvector_extension_and_core_tables_exist(db_engine: AsyncEngine) 
                 """
             )
         )
-        assert "conversation_id" in {row[0] for row in qlog_cols_res.fetchall()}
+        qlog_cols = {row[0] for row in qlog_cols_res.fetchall()}
+        assert {"conversation_id", "owner_id"}.issubset(qlog_cols)
 
         qlog_idx_res = await conn.execute(
             text(
@@ -151,17 +159,22 @@ async def test_pgvector_extension_and_core_tables_exist(db_engine: AsyncEngine) 
                 SELECT indexname
                 FROM pg_indexes
                 WHERE tablename = 'query_logs'
-                  AND indexname = 'ix_query_logs_conversation_created_at'
                 """
             )
         )
-        assert qlog_idx_res.scalar_one_or_none() == "ix_query_logs_conversation_created_at"
+        qlog_indexes = {row[0] for row in qlog_idx_res.fetchall()}
+        assert {
+            "ix_query_logs_conversation_created_at",
+            "ix_query_logs_owner_created_at",
+        }.issubset(qlog_indexes)
 
 
 @pytest.mark.integration
 def test_alembic_downgrade_and_upgrade_round_trip(integration_db_url: str) -> None:
     """Alembic downgrade to 0001 and base, and upgrade back to head, execute cleanly."""
     cfg = _alembic_config(integration_db_url)
+    command.downgrade(cfg, "0007_query_log_conversation_id")
+    command.upgrade(cfg, "head")
     command.downgrade(cfg, "0006_pg_trgm_chunk_content")
     command.upgrade(cfg, "head")
     command.downgrade(cfg, "0005_document_metadata_nlp")

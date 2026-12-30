@@ -31,6 +31,8 @@ class StructuredLLMOutput(BaseModel):
     answer: str = Field(min_length=1, max_length=10000)
     evidence_references: list[EvidenceReference]
     sufficiency_explanation: str = Field(min_length=1, max_length=2000)
+    supporting_facts: list[str] | None = Field(default=None)
+    contradictions_noted: list[str] | None = Field(default=None)
 
     @model_validator(mode="after")
     def validate_answer_grounding_structure(self) -> "StructuredLLMOutput":

@@ -83,11 +83,49 @@ async def test_pgvector_extension_and_core_tables_exist(db_engine: AsyncEngine) 
             "ix_evaluation_runs_dataset_version",
         }.issubset(eval_indexes)
 
+        doc_cols_res = await conn.execute(
+            text(
+                """
+                SELECT column_name
+                FROM information_schema.columns
+                WHERE table_schema = 'public' AND table_name = 'documents'
+                """
+            )
+        )
+        doc_cols = {row[0] for row in doc_cols_res.fetchall()}
+        assert {
+            "source_format",
+            "title",
+            "author",
+            "language",
+            "category",
+            "category_confidence",
+            "summary",
+            "keywords",
+            "entities",
+            "structure_metadata",
+            "nlp_metadata",
+        }.issubset(doc_cols)
+
+        chunk_cols_res = await conn.execute(
+            text(
+                """
+                SELECT column_name
+                FROM information_schema.columns
+                WHERE table_schema = 'public' AND table_name = 'document_chunks'
+                """
+            )
+        )
+        chunk_cols = {row[0] for row in chunk_cols_res.fetchall()}
+        assert {"section_title", "section_level"}.issubset(chunk_cols)
+
 
 @pytest.mark.integration
 def test_alembic_downgrade_and_upgrade_round_trip(integration_db_url: str) -> None:
     """Alembic downgrade to 0001 and base, and upgrade back to head, execute cleanly."""
     cfg = _alembic_config(integration_db_url)
+    command.downgrade(cfg, "0004_add_evaluation_runs_table")
+    command.upgrade(cfg, "head")
     command.downgrade(cfg, "0002_chunk_embedding_hnsw")
     command.upgrade(cfg, "head")
     command.downgrade(cfg, "0001_initial_document_tables")

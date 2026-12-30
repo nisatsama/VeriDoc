@@ -278,3 +278,45 @@ def test_nonexistent_document_endpoints_return_404(integration_client: TestClien
         resp = getattr(integration_client, method)(url)
         assert resp.status_code == 404
         assert resp.json()["error"]["code"] == ErrorCode.DOCUMENT_NOT_FOUND
+
+
+@pytest.mark.integration
+def test_upload_supports_docx_and_txt_and_rejects_unsupported_ext(
+    integration_client: TestClient,
+    integration_settings: Settings,
+) -> None:
+    """Upload endpoint accepts DOCX and TXT alongside PDF and rejects unsupported extensions."""
+    docx_payload = b"PK\x03\x04minimal-docx-header"
+    docx_resp = integration_client.post(
+        "/api/v1/documents/upload",
+        files={
+            "file": (
+                "policy.docx",
+                docx_payload,
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            )
+        },
+    )
+    assert docx_resp.status_code == 202
+    docx_id = docx_resp.json()["document_id"]
+    assert (integration_settings.storage_dir / f"{docx_id}.docx").exists()
+
+    txt_payload = b"# Notes\n\nPlain text upload verification."
+    txt_resp = integration_client.post(
+        "/api/v1/documents/upload",
+        files={"file": ("notes.txt", txt_payload, "text/plain")},
+    )
+    assert txt_resp.status_code == 202
+    txt_id = txt_resp.json()["document_id"]
+    assert (integration_settings.storage_dir / f"{txt_id}.txt").exists()
+
+    get_txt = integration_client.get(f"/api/v1/documents/{txt_id}")
+    assert get_txt.status_code == 200
+    assert get_txt.json()["source_format"] == "txt"
+
+    csv_resp = integration_client.post(
+        "/api/v1/documents/upload",
+        files={"file": ("data.csv", b"a,b\n1,2\n", "text/csv")},
+    )
+    assert csv_resp.status_code == 400
+    assert csv_resp.json()["error"]["code"] == ErrorCode.INVALID_FILE_TYPE

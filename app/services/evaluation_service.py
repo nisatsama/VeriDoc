@@ -440,12 +440,13 @@ class EvaluationService:
             chunks = chunker.chunk_document(parsed)
             embeddings = self._embedder.embed_documents([chunk.content for chunk in chunks])
 
+            storage_key = f"eval_{run_id}/{doc_id}_{spec.filename}"
             async with self._session_factory() as session:
                 doc_row = Document(
                     id=doc_id,
                     filename=spec.filename,
                     checksum=checksum,
-                    storage_path=str(pdf_path),
+                    storage_path=storage_key,
                     file_size=len(pdf_bytes),
                     content_type="application/pdf",
                     status=DocumentStatus.COMPLETED.value,

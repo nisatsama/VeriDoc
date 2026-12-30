@@ -13,6 +13,7 @@ from app.api.v1.router import api_router
 from app.core.config import Settings, get_settings
 from app.core.exceptions import register_exception_handlers
 from app.core.logging import configure_logging
+from app.core.middleware import RequestIDMiddleware
 from app.db.session import create_async_engine_from_settings, create_session_factory
 from app.workers.queue import create_redis_pool
 
@@ -44,6 +45,17 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     try:
         yield
     finally:
+        llm_provider = getattr(app.state, "llm_provider", None)
+        if llm_provider is not None:
+            aclose = getattr(llm_provider, "aclose", None)
+            if callable(aclose):
+                try:
+                    await aclose()
+                except Exception as exc:
+                    logger.warning(
+                        "Failed to close cached LLM provider during shutdown",
+                        extra={"error_type": type(exc).__name__},
+                    )
         if redis_pool is not None:
             await redis_pool.aclose()
         await engine.dispose()
@@ -72,7 +84,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_credentials=False,
         allow_methods=["*"],
         allow_headers=["*"],
+        expose_headers=["X-Request-ID"],
     )
+    application.add_middleware(RequestIDMiddleware)
 
     register_exception_handlers(application)
     application.include_router(health_router)

@@ -1,5 +1,7 @@
 """Unit tests for application settings and validation."""
 
+from pathlib import Path
+
 import pytest
 from app.core.config import Settings
 from app.core.constants import Environment, LogFormat
@@ -47,3 +49,46 @@ def test_settings_rejects_invalid_log_level() -> None:
     """Unsupported log levels fail validation."""
     with pytest.raises(ValidationError):
         Settings(_env_file=None, log_level="TRACE")  # type: ignore[call-arg]
+
+
+@pytest.mark.unit
+def test_docker_compose_aligns_embedding_env_vars_between_api_and_worker() -> None:
+    """api and worker services must pass identical embedding configuration variables."""
+    compose_path = Path(__file__).resolve().parents[2] / "docker-compose.yml"
+    lines = compose_path.read_text(encoding="utf-8").splitlines()
+
+    def _service_env_keys(service_name: str) -> set[str]:
+        in_service = False
+        in_env = False
+        keys: set[str] = set()
+        for line in lines:
+            if line.startswith("  ") and not line.startswith("   ") and line.strip().endswith(":"):
+                in_service = line.strip() == f"{service_name}:"
+                in_env = False
+                continue
+            if not in_service:
+                continue
+            if line.strip() == "environment:":
+                in_env = True
+                continue
+            if in_env:
+                if line.startswith("      ") and ":" in line:
+                    key = line.strip().split(":", 1)[0]
+                    if key.startswith("EMBEDDING_"):
+                        keys.add(key)
+                elif line.strip() and not line.startswith("      "):
+                    in_env = False
+        return keys
+
+    api_keys = _service_env_keys("api")
+    worker_keys = _service_env_keys("worker")
+    expected = {
+        "EMBEDDING_MODEL_NAME",
+        "EMBEDDING_DIMENSION",
+        "EMBEDDING_BATCH_SIZE",
+        "EMBEDDING_NORMALIZE",
+        "EMBEDDING_QUERY_INSTRUCTION",
+        "EMBEDDING_DEVICE",
+    }
+    assert api_keys == expected
+    assert worker_keys == expected

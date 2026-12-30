@@ -100,6 +100,12 @@ class RetrievalService:
         if resolved_candidate_k < resolved_top_k:
             resolved_candidate_k = resolved_top_k
 
+        if use_reranker and self._reranker is None:
+            raise BadRequestError(
+                "Reranking was requested, but the reranker is disabled on this server.",
+                code=ErrorCode.RERANKER_DISABLED,
+            )
+
         scoped_ids = await self._validate_document_scope(document_ids)
 
         lexical_hits = await self._lexical_searcher.search(

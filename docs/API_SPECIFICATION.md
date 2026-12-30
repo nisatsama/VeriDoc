@@ -2,6 +2,8 @@
 
 All application endpoints are versioned under `/api/v1`, except infrastructure health checks at `/health`. Request and response payloads use JSON (`application/json`) validated via **Pydantic v2**, except file uploads (`multipart/form-data`).
 
+Every HTTP response (including errors) includes a sanitized `X-Request-ID` correlation header: callers may supply a safe value matching `^[A-Za-z0-9._:-]{1,64}$`, otherwise the server generates a 32-character UUID hex ID and propagates it into structured log context.
+
 ---
 
 ## 1. Error Response Format
@@ -197,7 +199,7 @@ Answers a natural-language question grounded in completed uploaded documents.
 ```
 - **Error Responses**:
   - `404 Not Found` (`DOCUMENT_NOT_FOUND` when any requested UUID in non-empty `document_ids` does not exist; missing IDs included in `details`)
-  - `400 Bad Request` (`DOCUMENT_NOT_READY` when one or more explicitly selected `document_ids` exist but are not `COMPLETED`, with non-ready IDs and statuses in `details`; or `NO_READY_DOCUMENTS` when `document_ids` is omitted/empty and zero `COMPLETED` documents exist)
+  - `400 Bad Request` (`DOCUMENT_NOT_READY` when one or more explicitly selected `document_ids` exist but are not `COMPLETED`, with non-ready IDs and statuses in `details`; `NO_READY_DOCUMENTS` when `document_ids` is omitted/empty and zero `COMPLETED` documents exist; or `RERANKER_DISABLED` when `use_reranker=true` while `RERANKER_ENABLED=false` on the server)
   - `422 Unprocessable Entity` (`VALIDATION_ERROR`)
   - `502 Bad Gateway` (`LLM_PROVIDER_ERROR` or `LLM_OUTPUT_INVALID`)
   - `503 Service Unavailable` (`LLM_CONFIG_ERROR` when `GEMINI_API_KEY` is missing or authentication fails)

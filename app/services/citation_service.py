@@ -201,9 +201,11 @@ class CitationService:
         *,
         chunk_repository: ChunkLookupProtocol | None = None,
         document_repository: DocumentLookupProtocol | None = None,
+        allow_in_memory_fallback: bool = False,
     ) -> None:
         self._chunk_repository = chunk_repository
         self._document_repository = document_repository
+        self._allow_in_memory_fallback = allow_in_memory_fallback
 
     async def verify_citations(
         self,
@@ -307,7 +309,13 @@ class CitationService:
                     doc_statuses[doc.id] = doc.status
             return persisted_chunks, doc_statuses
 
-        # Isolated offline fallback when no DB repository is wired (e.g. unit tests).
+        if not self._allow_in_memory_fallback:
+            raise RuntimeError(
+                "CitationService requires a persisted chunk_repository for authoritative "
+                "verification. Pass allow_in_memory_fallback=True only in isolated unit tests."
+            )
+
+        # Explicitly opted-in offline fallback when no DB repository is wired (unit tests only).
         persisted_chunks = {
             chunk.chunk_id: PersistedChunkRecord(
                 chunk_id=chunk.chunk_id,

@@ -8,6 +8,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from app.core.constants import ErrorCode
+from app.core.middleware import REQUEST_ID_HEADER, resolve_request_id
 from app.schemas.common import ErrorDetail, ErrorResponse
 
 logger = logging.getLogger(__name__)
@@ -250,12 +251,21 @@ class LLMOutputValidationError(VeriDocError):
         )
 
 
+def _resolve_error_request_id(request: Request) -> str:
+    """Return the active request ID from request.state or sanitize the inbound header."""
+    state_id: str | None = getattr(request.state, "request_id", None)
+    if state_id:
+        return state_id
+    return resolve_request_id(request.headers.get(REQUEST_ID_HEADER))
+
+
 def _error_json_response(
     *,
     status_code: int,
     code: str,
     message: str,
     details: Any = None,
+    request_id: str | None = None,
 ) -> JSONResponse:
     """Build a JSONResponse adhering to the standardized ErrorResponse envelope."""
     body = ErrorResponse(
@@ -265,14 +275,17 @@ def _error_json_response(
             details=details,
         )
     )
-    return JSONResponse(status_code=status_code, content=body.model_dump())
+    headers = {REQUEST_ID_HEADER: request_id} if request_id else None
+    return JSONResponse(status_code=status_code, content=body.model_dump(), headers=headers)
 
 
 async def veridoc_exception_handler(request: Request, exc: VeriDocError) -> JSONResponse:
     """Handle domain exceptions with structured logging and standardized JSON output."""
+    request_id = _resolve_error_request_id(request)
     logger.warning(
         "Handled domain exception",
         extra={
+            "request_id": request_id,
             "error_code": exc.code,
             "status_code": exc.status_code,
             "path": request.url.path,
@@ -284,6 +297,7 @@ async def veridoc_exception_handler(request: Request, exc: VeriDocError) -> JSON
         code=exc.code,
         message=exc.message,
         details=exc.details,
+        request_id=request_id,
     )
 
 
@@ -292,6 +306,7 @@ async def validation_exception_handler(
     exc: RequestValidationError,
 ) -> JSONResponse:
     """Handle FastAPI/Pydantic request validation errors in the standard envelope."""
+    request_id = _resolve_error_request_id(request)
     sanitized_errors = [
         {
             "loc": list(err.get("loc", ())),
@@ -303,6 +318,7 @@ async def validation_exception_handler(
     logger.info(
         "Request validation failed",
         extra={
+            "request_id": request_id,
             "path": request.url.path,
             "method": request.method,
             "error_count": len(sanitized_errors),
@@ -313,14 +329,17 @@ async def validation_exception_handler(
         code=ErrorCode.VALIDATION_ERROR,
         message="Request validation failed.",
         details=sanitized_errors,
+        request_id=request_id,
     )
 
 
 async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
     """Catch unexpected errors without exposing internal details or credentials."""
+    request_id = _resolve_error_request_id(request)
     logger.exception(
         "Unhandled server exception",
         extra={
+            "request_id": request_id,
             "path": request.url.path,
             "method": request.method,
         },
@@ -330,6 +349,7 @@ async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONR
         code=ErrorCode.INTERNAL_ERROR,
         message="An unexpected internal error occurred.",
         details=None,
+        request_id=request_id,
     )
 
 

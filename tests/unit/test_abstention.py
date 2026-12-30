@@ -509,7 +509,7 @@ async def test_generation_service_blocks_prompt_injected_fake_citation() -> None
             log_format=LogFormat.JSON,
             llm_provider=LLMProviderName.MOCK,
         ),
-        citation_service=CitationService(),
+        citation_service=CitationService(allow_in_memory_fallback=True),
         sufficiency_evaluator=EvidenceSufficiencyEvaluator(),
     )
 

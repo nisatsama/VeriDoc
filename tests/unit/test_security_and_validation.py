@@ -13,7 +13,7 @@ from app.api.v1.chat import _resolve_request_id
 from app.core.config import Settings
 from app.core.constants import AnswerStatus, ErrorCode, LLMProviderName, LogFormat
 from app.core.exceptions import EmbeddingError, LLMConfigurationError
-from app.core.logging import configure_logging
+from app.core.logging import JsonLogFormatter, configure_logging
 from app.llm.providers.gemini import GeminiLLMProvider
 from app.llm.providers.mock import MockLLMProvider
 from app.main import create_app
@@ -153,6 +153,42 @@ def test_request_id_sanitization_rejects_crlf_and_unsafe_headers(
         )
         assert unsafe_resp.status_code == 200
         assert re.fullmatch(r"[0-9a-f]{32}", unsafe_resp.headers["X-Request-ID"])
+
+
+@pytest.mark.unit
+def test_global_request_id_middleware_applies_to_all_routes_and_errors(
+    test_settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every HTTP response (including non-chat routes and errors) receives X-Request-ID."""
+
+    async def _no_redis(_settings: Any) -> None:
+        return None
+
+    monkeypatch.setattr("app.main.create_redis_pool", _no_redis)
+    app = create_app(settings=test_settings)
+
+    @app.get("/_test/error-probe")
+    async def _boom() -> None:
+        raise RuntimeError("boom")
+
+    with TestClient(app, raise_server_exceptions=False) as client:
+        gen_resp = client.get("/health")
+        assert re.fullmatch(r"[0-9a-f]{32}", gen_resp.headers["X-Request-ID"])
+
+        echo_resp = client.get("/health", headers={"X-Request-ID": "global-trace_01"})
+        assert echo_resp.headers["X-Request-ID"] == "global-trace_01"
+
+        unsafe_resp = client.get("/health", headers={"X-Request-ID": "evil;header=1"})
+        assert re.fullmatch(r"[0-9a-f]{32}", unsafe_resp.headers["X-Request-ID"])
+
+        err_resp = client.get("/_test/error-probe", headers={"X-Request-ID": "err-trace-99"})
+        assert err_resp.status_code == 500
+        assert err_resp.headers["X-Request-ID"] == "err-trace-99"
+
+        not_found = client.get("/does-not-exist", headers={"X-Request-ID": "nf-trace-1"})
+        assert not_found.status_code == 404
+        assert not_found.headers["X-Request-ID"] == "nf-trace-1"
 
 
 @pytest.mark.unit
@@ -319,13 +355,18 @@ async def test_secret_and_content_redaction_in_logs_and_errors(
 
     @probe_app.get("/_test/leak-probe")
     async def _raise_secret() -> None:
-        raise RuntimeError(f"Crash leaking {fake_db_secret} and {fake_api_key}")
+        raise RuntimeError(f"Crash leaking password={fake_db_secret} and {fake_api_key}")
 
     with TestClient(probe_app, raise_server_exceptions=False) as client:
         resp = client.get("/_test/leak-probe")
         assert resp.status_code == 500
         assert fake_db_secret not in resp.text
         assert fake_api_key not in resp.text
+
+    formatter = JsonLogFormatter()
+    formatted_logs = "\n".join(formatter.format(rec) for rec in caplog.records)
+    assert fake_db_secret not in formatted_logs
+    assert fake_api_key not in formatted_logs
 
 
 @pytest.mark.unit

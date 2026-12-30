@@ -28,7 +28,6 @@ from app.services.abstention_service import (
 )
 from app.services.citation_service import (
     CitationService,
-    CitationVerificationReport,
     VerifiedCitation,
 )
 from app.services.retrieval_service import RetrievalResult
@@ -68,7 +67,9 @@ class GenerationService:
         self._llm_provider = llm_provider
         self._query_repository = query_repository
         self._settings = settings
-        self._citation_service = citation_service or CitationService()
+        if citation_service is None:
+            raise ValueError("GenerationService requires an explicitly configured CitationService.")
+        self._citation_service = citation_service
         self._sufficiency_evaluator = sufficiency_evaluator or EvidenceSufficiencyEvaluator()
 
     async def answer_question(
@@ -428,7 +429,6 @@ class GenerationService:
         latency_ms: int,
         token_usage: TokenUsage,
         retrieval_result: RetrievalResult,
-        report: CitationVerificationReport | None = None,  # noqa: ARG002
     ) -> ChatQueryResponse:
         verified_payload = [
             VerifiedCitationResponse(

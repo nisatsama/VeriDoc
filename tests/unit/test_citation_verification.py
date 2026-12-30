@@ -420,3 +420,37 @@ async def test_database_error_propagates_and_never_accepts_citations() -> None:
     with pytest.raises(SQLAlchemyError, match="Simulated PostgreSQL connection drop"):
         await gen_service.answer_question(ChatQueryRequest(question="When is paid annual leave?"))
     assert repo.records == []
+
+
+@pytest.mark.unit
+async def test_citation_service_and_generation_service_fail_closed_without_repository() -> None:
+    """Default CitationService refuses in-memory fallback and GenerationService requires it."""
+    doc_a, _doc_b, chunk_a, _unret, retrieved, _svc = _make_fixture_env()
+    ref = EvidenceReference(
+        document_id=doc_a,
+        chunk_id=chunk_a,
+        filename="hr_policy.pdf",
+        page_number=3,
+        quoted_text="paid annual leave",
+    )
+
+    unbacked = CitationService()
+    with pytest.raises(RuntimeError, match="chunk_repository"):
+        await unbacked.verify_citations([ref], retrieved_chunks=[retrieved])
+
+    opted_in = CitationService(allow_in_memory_fallback=True)
+    report = await opted_in.verify_citations([ref], retrieved_chunks=[retrieved])
+    assert report.valid_count == 1
+
+    with pytest.raises(ValueError, match="CitationService"):
+        GenerationService(
+            retrieval_service=_StubRetrievalForDbErr(retrieved),
+            llm_provider=MockLLMProvider(),
+            query_repository=_RecordingQueryRepo(),  # type: ignore[arg-type]
+            settings=Settings(
+                _env_file=None,  # type: ignore[call-arg]
+                app_env=Environment.TEST,
+                log_format=LogFormat.JSON,
+                llm_provider=LLMProviderName.MOCK,
+            ),
+        )

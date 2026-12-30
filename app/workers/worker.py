@@ -62,6 +62,8 @@ class WorkerSettings:
     on_startup = startup
     on_shutdown = shutdown
     redis_settings = build_redis_settings(get_settings())
+    # Keep ARQ max_tries above INGESTION_MAX_RETRIES;
+    # IngestionJobRepository enforces the authoritative retry cap.
     max_tries = 10
     job_timeout = 300
     keep_result = 3600

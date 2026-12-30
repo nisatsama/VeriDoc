@@ -136,10 +136,16 @@ def get_retrieval_service(
 
 
 def get_llm_provider(
+    request: Request,
     settings: Annotated[Settings, Depends(get_app_settings)],
 ) -> LLMProvider:
-    """Instantiate the configured LLMProvider from settings."""
-    return build_llm_provider(settings)
+    """Return a lazily cached application-scoped LLMProvider from settings."""
+    cached: LLMProvider | None = getattr(request.app.state, "llm_provider", None)
+    if cached is not None:
+        return cached
+    provider = build_llm_provider(settings)
+    request.app.state.llm_provider = provider
+    return provider
 
 
 def get_citation_service(

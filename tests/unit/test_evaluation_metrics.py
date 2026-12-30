@@ -24,7 +24,9 @@ from app.evaluation.metrics import (
     compute_case_citation_stats,
     compute_case_retrieval_metrics,
     compute_expected_fact_recall,
+    from_retrieved_chunk,
 )
+from app.retrieval.models import RetrievedChunk
 from app.schemas.chat import VerifiedCitationResponse
 from app.services.citation_service import (
     CitationVerificationReport,
@@ -323,3 +325,52 @@ def test_quality_gates_and_run_comparison() -> None:
     recall_delta = next(d for d in comparison.deltas if d.metric_name == "hybrid.recall_at_k")
     assert recall_delta.delta == pytest.approx(-0.25)
     assert recall_delta.regressed is True
+
+
+@pytest.mark.unit
+def test_from_retrieved_chunk_maps_rrf_and_rerank_scores() -> None:
+    """from_retrieved_chunk maps RetrievedChunk fields without referencing removed attributes."""
+    doc_id = uuid4()
+    chunk_id = uuid4()
+    rrf_chunk = RetrievedChunk(
+        chunk_id=chunk_id,
+        document_id=doc_id,
+        filename="policy.pdf",
+        content="Employees receive 20 PTO days.",
+        page_number=2,
+        chunk_index=1,
+        token_count=5,
+        rrf_score=0.0325,
+        lexical_rank=1,
+        vector_rank=2,
+    )
+    candidate = from_retrieved_chunk(
+        rrf_chunk,
+        filename_to_doc_key={"policy.pdf": "hr_policy"},
+        rank=1,
+    )
+    assert candidate.chunk_id == str(chunk_id)
+    assert candidate.doc_key == "hr_policy"
+    assert candidate.page_number == 2
+    assert candidate.content == rrf_chunk.content
+    assert candidate.score == pytest.approx(0.0325)
+    assert candidate.rank == 1
+
+    reranked_chunk = RetrievedChunk(
+        chunk_id=chunk_id,
+        document_id=doc_id,
+        filename="unmapped.pdf",
+        content="Employees receive 20 PTO days.",
+        page_number=2,
+        chunk_index=1,
+        token_count=5,
+        rrf_score=0.0325,
+        rerank_score=0.91,
+    )
+    reranked_candidate = from_retrieved_chunk(
+        reranked_chunk,
+        filename_to_doc_key={"policy.pdf": "hr_policy"},
+    )
+    assert reranked_candidate.doc_key == "unmapped.pdf"
+    assert reranked_candidate.score == pytest.approx(0.91)
+    assert reranked_candidate.rank is None

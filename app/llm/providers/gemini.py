@@ -1,6 +1,7 @@
 """Google Gemini LLM provider backed by the official google-genai SDK."""
 
 import asyncio
+import inspect
 import time
 from collections.abc import Callable
 from typing import Any
@@ -63,6 +64,7 @@ class GeminiLLMProvider:
         self._model_name = model_name
         self._default_timeout_seconds = default_timeout_seconds
         self._client = client
+        self._owns_client = client is None
         self._client_factory = client_factory or _create_default_genai_client
 
     def __repr__(self) -> str:
@@ -82,14 +84,35 @@ class GeminiLLMProvider:
         """Return configured Gemini model identifier."""
         return self._model_name
 
-    def _get_client(self, timeout_seconds: float) -> Any:
-        """Return injected or lazily constructed google-genai client."""
-        if self._client is not None:
-            return self._client
-        return self._client_factory(
-            self._api_key.get_secret_value(),
-            timeout_seconds,
-        )
+    def _get_client(self) -> Any:
+        """Return injected or lazily cached google-genai client for connection reuse."""
+        if self._client is None:
+            self._client = self._client_factory(
+                self._api_key.get_secret_value(),
+                self._default_timeout_seconds,
+            )
+        return self._client
+
+    async def aclose(self) -> None:
+        """Close the owned google-genai client and release pooled HTTP connections."""
+        if not self._owns_client or self._client is None:
+            return
+        client = self._client
+        self._client = None
+
+        aio = getattr(client, "aio", None)
+        aio_close = getattr(aio, "aclose", None)
+        if callable(aio_close):
+            result = aio_close()
+            if inspect.isawaitable(result):
+                await result
+            return
+
+        close_fn = getattr(client, "aclose", None) or getattr(client, "close", None)
+        if callable(close_fn):
+            result = close_fn()
+            if inspect.isawaitable(result):
+                await result
 
     async def generate(self, request: LLMRequest) -> LLMResponse:
         """Call Gemini generate_content asynchronously with strict timeout and error mapping."""
@@ -105,7 +128,7 @@ class GeminiLLMProvider:
             response_mime_type="application/json",
             response_schema=request.response_schema,
         )
-        client = self._get_client(timeout_seconds)
+        client = self._get_client()
 
         started = time.perf_counter()
         try:

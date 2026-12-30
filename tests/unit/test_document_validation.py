@@ -11,6 +11,7 @@ from app.services.document_service import (
     read_and_validate_pdf,
     resolve_safe_storage_path,
     sanitize_filename,
+    stream_and_validate_pdf_to_file,
 )
 from fastapi import UploadFile
 from starlette.datastructures import Headers
@@ -112,3 +113,61 @@ async def test_read_and_validate_pdf_rejects_oversized_file() -> None:
         await read_and_validate_pdf(upload, max_size_bytes=50)
     assert exc_info.value.status_code == 413
     assert exc_info.value.code == ErrorCode.FILE_TOO_LARGE
+
+
+@pytest.mark.unit
+async def test_stream_and_validate_pdf_to_file_streams_and_cleans_up_failures(
+    tmp_path: Path,
+) -> None:
+    """Streaming upload validates incrementally, computes SHA-256, and deletes bad temp files."""
+    payload = b"%PDF-1.7\n" + (b"x" * (128 * 1024)) + b"\n%%EOF"
+    target = tmp_path / "valid.pdf"
+    filename, size, checksum, content_type = await stream_and_validate_pdf_to_file(
+        _make_upload_file("../streamed.pdf", payload, "application/pdf"),
+        target_path=target,
+        max_size_bytes=256 * 1024,
+    )
+    assert filename == "streamed.pdf"
+    assert size == len(payload)
+    assert checksum == hashlib.sha256(payload).hexdigest()
+    assert content_type == "application/pdf"
+    assert target.read_bytes() == payload
+
+    # Magic bytes split across tiny reads still validate cleanly.
+    class _SplitHeaderUpload(UploadFile):
+        def __init__(self, parts: list[bytes]) -> None:
+            super().__init__(
+                file=io.BytesIO(),
+                filename="split.pdf",
+                headers=Headers({"content-type": "application/pdf"}),
+            )
+            self._parts = parts
+
+        async def read(self, size: int = -1) -> bytes:  # noqa: ARG002
+            return self._parts.pop(0) if self._parts else b""
+
+    split_target = tmp_path / "split.pdf"
+    _, split_size, _, _ = await stream_and_validate_pdf_to_file(
+        _SplitHeaderUpload([b"%PD", b"F-1.4\n", b"body"]),
+        target_path=split_target,
+        max_size_bytes=1024,
+    )
+    assert split_size == len(b"%PDF-1.4\nbody")
+    assert split_target.exists()
+
+    # Empty, short, bad-header, and oversized streams all remove their temp file.
+    for name, bad_data, limit, expected_code in (
+        ("empty.pdf", b"", 1024, ErrorCode.EMPTY_FILE),
+        ("short.pdf", b"%PD", 1024, ErrorCode.INVALID_PDF_HEADER),
+        ("bad.pdf", b"HELLO WORLD", 1024, ErrorCode.INVALID_PDF_HEADER),
+        ("big.pdf", b"%PDF-1.4\n" + b"a" * 100, 32, ErrorCode.FILE_TOO_LARGE),
+    ):
+        bad_target = tmp_path / name
+        with pytest.raises((BadRequestError, PayloadTooLargeError)) as exc_info:
+            await stream_and_validate_pdf_to_file(
+                _make_upload_file(name, bad_data, "application/pdf"),
+                target_path=bad_target,
+                max_size_bytes=limit,
+            )
+        assert exc_info.value.code == expected_code
+        assert not bad_target.exists()

@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import logging
 import uuid
+from pathlib import Path
 from uuid import UUID
 
 from fastapi import UploadFile
@@ -42,12 +43,8 @@ logger = logging.getLogger(__name__)
 _READ_CHUNK_BYTES = 64 * 1024
 
 
-async def read_and_validate_pdf(
-    upload: UploadFile,
-    *,
-    max_size_bytes: int,
-) -> tuple[str, bytes, str, str]:
-    """Validate PDF metadata, size, and magic bytes; return (filename, data, sha256, mime)."""
+def _validate_pdf_metadata(upload: UploadFile) -> tuple[str, str]:
+    """Validate PDF filename extension and MIME content type."""
     safe_name = sanitize_filename(upload.filename)
     if not safe_name.lower().endswith(ALLOWED_PDF_EXTENSIONS):
         raise BadRequestError(
@@ -61,6 +58,17 @@ async def read_and_validate_pdf(
             "Unsupported content type; expected application/pdf.",
             code=ErrorCode.INVALID_FILE_TYPE,
         )
+
+    return safe_name, content_type
+
+
+async def read_and_validate_pdf(
+    upload: UploadFile,
+    *,
+    max_size_bytes: int,
+) -> tuple[str, bytes, str, str]:
+    """Validate PDF metadata, size, and magic bytes; return (filename, data, sha256, mime)."""
+    safe_name, content_type = _validate_pdf_metadata(upload)
 
     chunks: list[bytes] = []
     total_size = 0
@@ -90,6 +98,66 @@ async def read_and_validate_pdf(
     return safe_name, data, checksum, content_type
 
 
+async def stream_and_validate_pdf_to_file(
+    upload: UploadFile,
+    *,
+    target_path: Path,
+    max_size_bytes: int,
+) -> tuple[str, int, str, str]:
+    """Stream upload directly to disk while validating size, header, and SHA-256."""
+    safe_name, content_type = _validate_pdf_metadata(upload)
+
+    hasher = hashlib.sha256()
+    header_buf = bytearray()
+    total_size = 0
+    header_checked = False
+    file_obj = await asyncio.to_thread(target_path.open, "wb")
+    try:
+        while True:
+            chunk = await upload.read(_READ_CHUNK_BYTES)
+            if not chunk:
+                break
+
+            total_size += len(chunk)
+            if total_size > max_size_bytes:
+                raise PayloadTooLargeError(
+                    f"Uploaded file exceeds maximum allowed size of {max_size_bytes} bytes.",
+                    code=ErrorCode.FILE_TOO_LARGE,
+                )
+
+            if not header_checked:
+                header_buf.extend(chunk[: len(PDF_MAGIC_BYTES) - len(header_buf)])
+                if len(header_buf) >= len(PDF_MAGIC_BYTES):
+                    if not header_buf.startswith(PDF_MAGIC_BYTES):
+                        raise BadRequestError(
+                            "File content does not match a valid PDF header (%PDF-).",
+                            code=ErrorCode.INVALID_PDF_HEADER,
+                        )
+                    header_checked = True
+
+            hasher.update(chunk)
+            await asyncio.to_thread(file_obj.write, chunk)
+
+        if total_size == 0:
+            raise BadRequestError("Uploaded file is empty.", code=ErrorCode.EMPTY_FILE)
+
+        if not header_checked:
+            raise BadRequestError(
+                "File content does not match a valid PDF header (%PDF-).",
+                code=ErrorCode.INVALID_PDF_HEADER,
+            )
+
+        await asyncio.to_thread(file_obj.close)
+        file_obj = None
+        return safe_name, total_size, hasher.hexdigest(), content_type
+    except BaseException:
+        if file_obj is not None:
+            await asyncio.to_thread(file_obj.close)
+            file_obj = None
+        await asyncio.to_thread(target_path.unlink, missing_ok=True)
+        raise
+
+
 class DocumentService:
     """Coordinates document validation, file storage, persistence, and job enqueueing."""
 
@@ -104,26 +172,7 @@ class DocumentService:
         self._queue = queue
 
     async def upload_document(self, upload: UploadFile) -> DocumentUploadResponse:
-        """Validate, deduplicate, store, persist QUEUED rows, and enqueue ingestion."""
-        safe_name, data, checksum, content_type = await read_and_validate_pdf(
-            upload,
-            max_size_bytes=self._settings.max_upload_size_bytes,
-        )
-
-        existing = await self._repository.get_by_checksum(checksum)
-        if existing is not None:
-            raise ConflictError(
-                "A document with identical content already exists.",
-                code=ErrorCode.DUPLICATE_DOCUMENT,
-                details={"existing_document_id": str(existing.id)},
-            )
-
-        if self._queue is None:
-            raise ServiceUnavailableError(
-                "Ingestion queue is temporarily unavailable. Please retry upload.",
-                code=ErrorCode.QUEUE_UNAVAILABLE,
-            )
-
+        """Validate, stream to disk, deduplicate, persist QUEUED rows, and enqueue ingestion."""
         document_id = uuid.uuid4()
         job_id = uuid.uuid4()
         storage_key = f"{document_id}.pdf"
@@ -131,14 +180,34 @@ class DocumentService:
         await asyncio.to_thread(storage_root.mkdir, parents=True, exist_ok=True)
         target_path = resolve_safe_storage_path(storage_root, storage_key)
 
-        await asyncio.to_thread(target_path.write_bytes, data)
+        safe_name, file_size, checksum, content_type = await stream_and_validate_pdf_to_file(
+            upload,
+            target_path=target_path,
+            max_size_bytes=self._settings.max_upload_size_bytes,
+        )
+
+        existing = await self._repository.get_by_checksum(checksum)
+        if existing is not None:
+            await asyncio.to_thread(target_path.unlink, missing_ok=True)
+            raise ConflictError(
+                "A document with identical content already exists.",
+                code=ErrorCode.DUPLICATE_DOCUMENT,
+                details={"existing_document_id": str(existing.id)},
+            )
+
+        if self._queue is None:
+            await asyncio.to_thread(target_path.unlink, missing_ok=True)
+            raise ServiceUnavailableError(
+                "Ingestion queue is temporarily unavailable. Please retry upload.",
+                code=ErrorCode.QUEUE_UNAVAILABLE,
+            )
 
         document = Document(
             id=document_id,
             filename=safe_name,
             checksum=checksum,
             storage_path=storage_key,
-            file_size=len(data),
+            file_size=file_size,
             content_type=content_type,
             status=DocumentStatus.QUEUED.value,
         )

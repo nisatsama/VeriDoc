@@ -28,7 +28,6 @@ from app.services.abstention_service import (
 )
 from app.services.citation_service import (
     CitationService,
-    CitationVerificationReport,
     VerifiedCitation,
 )
 from app.services.retrieval_service import RetrievalResult
@@ -432,7 +431,6 @@ class GenerationService:
         latency_ms: int,
         token_usage: TokenUsage,
         retrieval_result: RetrievalResult,
-        report: CitationVerificationReport | None = None,  # noqa: ARG002
     ) -> ChatQueryResponse:
         verified_payload = [
             VerifiedCitationResponse(

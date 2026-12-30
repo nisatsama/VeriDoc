@@ -1,0 +1,12 @@
+{
+  "dataset_version": "v2",
+  "documents_sha256": "aba5acb785d7c17a1d81b508ecc485b525b9abb7606cd253d867595bd767a517",
+  "dataset_sha256": "7cf9fdf67d7b828377006d875d8734ea62fa5eec49a99b1d8f32e92c48a5f809",
+  "document_count": 6,
+  "case_count": 24,
+  "category_counts": {
+    "answerable": 17,
+    "difficult_retrieval": 2,
+    "unanswerable": 5
+  }
+}

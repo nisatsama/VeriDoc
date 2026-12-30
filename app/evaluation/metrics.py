@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, Field
 
@@ -12,7 +13,9 @@ from app.core.constants import CitationVerificationStatus
 from app.evaluation.dataset import AnchorSpec, EvalCategory, normalize_eval_text
 from app.retrieval.models import RetrievedChunk
 from app.schemas.chat import VerifiedCitationResponse
-from app.services.citation_service import CitationVerificationReport
+
+if TYPE_CHECKING:
+    from app.services.citation_service import CitationVerificationReport
 
 
 @dataclass(frozen=True, slots=True)
@@ -195,9 +198,7 @@ def aggregate_retrieval_mode(
         return RetrievalModeSummary(top_k=k, eligible_cases=0)
 
     count = len(eligible)
-    mean_lat = (
-        round(sum(latencies_ms) / len(latencies_ms), 3) if latencies_ms else None
-    )
+    mean_lat = round(sum(latencies_ms) / len(latencies_ms), 3) if latencies_ms else None
     p95_lat: float | None = None
     if latencies_ms:
         sorted_lat = sorted(latencies_ms)
@@ -215,9 +216,7 @@ def aggregate_retrieval_mode(
         else None
     )
     mean_candidates = (
-        round(sum(candidate_counts) / len(candidate_counts), 2)
-        if candidate_counts
-        else None
+        round(sum(candidate_counts) / len(candidate_counts), 2) if candidate_counts else None
     )
     return RetrievalModeSummary(
         top_k=k,

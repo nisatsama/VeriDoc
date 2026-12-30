@@ -39,6 +39,7 @@ class QueryLog(Base):
         default=uuid.uuid4,
     )
     request_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    owner_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     conversation_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     question: Mapped[str] = mapped_column(Text, nullable=False)
     document_ids: Mapped[list[str]] = mapped_column(
@@ -107,6 +108,11 @@ class QueryLog(Base):
         ),
         Index("ix_query_logs_created_at", desc("created_at")),
         Index("ix_query_logs_request_id", "request_id"),
+        Index(
+            "ix_query_logs_owner_created_at",
+            "owner_id",
+            desc("created_at"),
+        ),
         Index(
             "ix_query_logs_conversation_created_at",
             "conversation_id",

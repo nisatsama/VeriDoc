@@ -4,11 +4,15 @@ from collections.abc import AsyncGenerator
 from typing import Annotated
 
 from arq.connections import ArqRedis
-from fastapi import Depends, Request
+from fastapi import Depends, Header, Request
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
+from app.core.audit import emit_audit_event
+from app.core.auth import AuthenticatedPrincipal, authenticate_request
 from app.core.cache import CacheBackendProtocol, RedisCacheBackend
 from app.core.config import Settings, get_settings
+from app.core.exceptions import RateLimitExceededError, UnauthorizedError
+from app.core.rate_limit import RateLimiterProtocol, RedisRateLimiter
 from app.db.session import check_database_health
 from app.ingestion.embeddings import (
     CachedQueryEmbedder,
@@ -233,3 +237,106 @@ def get_query_repository(
 ) -> QueryRepository:
     """Construct a request-scoped QueryRepository for chat history lookups."""
     return QueryRepository(session=session)
+
+
+def get_current_principal(
+    request: Request,
+    settings: Annotated[Settings, Depends(get_app_settings)],
+    x_api_key: Annotated[str | None, Header(alias="X-API-Key")] = None,
+    authorization: Annotated[str | None, Header(alias="Authorization")] = None,
+) -> AuthenticatedPrincipal:
+    """Authenticate caller when AUTH_ENABLED=true; otherwise return anonymous global principal."""
+    request_id: str | None = getattr(request.state, "request_id", None)
+    try:
+        principal = authenticate_request(
+            settings,
+            x_api_key=x_api_key,
+            authorization=authorization,
+        )
+    except UnauthorizedError:
+        emit_audit_event(
+            "auth.authenticate",
+            outcome="denied",
+            enabled=settings.audit_log_enabled,
+            request_id=request_id,
+            details={"path": request.url.path, "method": request.method},
+        )
+        raise
+    return principal
+
+
+def get_rate_limiter(
+    redis_pool: Annotated[ArqRedis | None, Depends(get_redis_pool)],
+    settings: Annotated[Settings, Depends(get_app_settings)],
+) -> RateLimiterProtocol | None:
+    """Return RedisRateLimiter when rate limiting is enabled and Redis is available."""
+    if not settings.rate_limit_enabled or redis_pool is None:
+        return None
+    return RedisRateLimiter(redis_pool, fail_open=settings.rate_limit_fail_open)
+
+
+def _rate_limit_subject(request: Request, principal: AuthenticatedPrincipal) -> str:
+    if principal.auth_method != "disabled":
+        return f"ns:{principal.namespace}"
+    client_host = request.client.host if request.client is not None else "unknown"
+    return f"ip:{client_host}"
+
+
+async def enforce_api_rate_limit(
+    request: Request,
+    settings: Annotated[Settings, Depends(get_app_settings)],
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
+    limiter: Annotated[RateLimiterProtocol | None, Depends(get_rate_limiter)],
+) -> None:
+    """Enforce per-client API quota when RATE_LIMIT_ENABLED=true."""
+    if not settings.rate_limit_enabled or limiter is None:
+        return
+    result = await limiter.check(
+        bucket="api",
+        subject=_rate_limit_subject(request, principal),
+        limit=settings.rate_limit_requests_per_minute,
+        window_seconds=60,
+    )
+    if not result.allowed:
+        emit_audit_event(
+            "rate_limit.api",
+            outcome="blocked",
+            enabled=settings.audit_log_enabled,
+            request_id=getattr(request.state, "request_id", None),
+            actor=principal.principal_id,
+            details={"path": request.url.path, "limit": result.limit},
+        )
+        raise RateLimitExceededError(
+            "API rate limit exceeded. Please retry later.",
+            retry_after_seconds=result.retry_after_seconds,
+        )
+
+
+async def enforce_upload_rate_limit(
+    request: Request,
+    settings: Annotated[Settings, Depends(get_app_settings)],
+    principal: Annotated[AuthenticatedPrincipal, Depends(get_current_principal)],
+    limiter: Annotated[RateLimiterProtocol | None, Depends(get_rate_limiter)],
+) -> None:
+    """Enforce stricter per-client quota on document upload endpoints."""
+    if not settings.rate_limit_enabled or limiter is None:
+        return
+    result = await limiter.check(
+        bucket="upload",
+        subject=_rate_limit_subject(request, principal),
+        limit=settings.rate_limit_upload_requests_per_minute,
+        window_seconds=60,
+    )
+    if not result.allowed:
+        emit_audit_event(
+            "rate_limit.upload",
+            outcome="blocked",
+            enabled=settings.audit_log_enabled,
+            request_id=getattr(request.state, "request_id", None),
+            actor=principal.principal_id,
+            details={"path": request.url.path, "limit": result.limit},
+        )
+        raise RateLimitExceededError(
+            "Upload rate limit exceeded. Please retry later.",
+            retry_after_seconds=result.retry_after_seconds,
+        )

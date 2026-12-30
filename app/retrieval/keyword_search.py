@@ -89,6 +89,7 @@ class PostgresLexicalSearcher:
         document_ids: Sequence[UUID] | None = None,
         only_completed_documents: bool = True,
         filters: RetrievalFilters | None = None,
+        owner_id: str | None = None,
     ) -> list[LexicalSearchHit]:
         """Search chunks using PostgreSQL FTS plus exact-identifier boosts."""
         if top_k <= 0:
@@ -175,6 +176,9 @@ class PostgresLexicalSearcher:
 
         if document_ids:
             stmt = stmt.where(DocumentChunk.document_id.in_(list(document_ids)))
+
+        if owner_id is not None:
+            stmt = stmt.where(Document.owner_id == owner_id)
 
         if filters is not None and not filters.is_empty:
             if filters.categories:

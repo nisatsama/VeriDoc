@@ -238,7 +238,8 @@ class IngestionService:
             return IngestionExecutionResult(outcome=ExecutionOutcome.SKIPPED_MISSING)
 
         if self._cache is not None:
-            await self._cache.bump_version()
+            cache_ns = getattr(claim, "owner_id", None) or "global"
+            await self._cache.bump_version(namespace=cache_ns)
 
         logger.info(
             "Ingestion job completed",

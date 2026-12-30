@@ -7,7 +7,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query
 
-from app.api.dependencies import get_evaluation_repository
+from app.api.dependencies import enforce_api_rate_limit, get_evaluation_repository
 from app.core.exceptions import NotFoundError
 from app.db.models.evaluation_run import EvaluationRun
 from app.repositories.evaluation_repository import EvaluationRepository
@@ -17,7 +17,11 @@ from app.schemas.evaluation import (
     EvaluationRunSummaryResponse,
 )
 
-router = APIRouter(prefix="/evaluations", tags=["Evaluations"])
+router = APIRouter(
+    prefix="/evaluations",
+    tags=["Evaluations"],
+    dependencies=[Depends(enforce_api_rate_limit)],
+)
 
 
 def _to_summary(row: EvaluationRun) -> EvaluationRunSummaryResponse:

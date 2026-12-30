@@ -62,12 +62,22 @@ class ParserRegistry:
         return self.get_parser(file_path).parse(file_path)
 
 
-def build_default_parser_registry() -> ParserRegistry:
+def build_default_parser_registry(
+    *,
+    max_pdf_pages: int = 500,
+    docx_max_uncompressed_bytes: int = 100 * 1024 * 1024,
+    docx_max_compression_ratio: int = 100,
+    docx_max_archive_entries: int = 1000,
+) -> ParserRegistry:
     """Construct the default VeriDoc registry supporting PDF, DOCX, and TXT."""
     return ParserRegistry(
         parsers=(
-            PyMuPDFParser(),
-            DocxParser(),
+            PyMuPDFParser(max_pages=max_pdf_pages),
+            DocxParser(
+                max_uncompressed_bytes=docx_max_uncompressed_bytes,
+                max_compression_ratio=docx_max_compression_ratio,
+                max_archive_entries=docx_max_archive_entries,
+            ),
             TxtParser(),
         )
     )

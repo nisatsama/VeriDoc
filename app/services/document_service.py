@@ -284,7 +284,12 @@ class DocumentService:
         self._queue = queue
         self._cache = cache
 
-    async def upload_document(self, upload: UploadFile) -> DocumentUploadResponse:
+    async def upload_document(
+        self,
+        upload: UploadFile,
+        *,
+        owner_id: str | None = None,
+    ) -> DocumentUploadResponse:
         """Validate, stream to disk, deduplicate, persist QUEUED rows, and enqueue ingestion."""
         safe_name_preview, ext, _fmt_preview, _mime_preview = _validate_document_metadata(upload)
         document_id = uuid.uuid4()
@@ -306,7 +311,10 @@ class DocumentService:
             max_size_bytes=self._settings.max_upload_size_bytes,
         )
 
-        existing = await self._repository.get_by_checksum(checksum)
+        if owner_id is not None:
+            existing = await self._repository.get_by_checksum(checksum, owner_id=owner_id)
+        else:
+            existing = await self._repository.get_by_checksum(checksum)
         if existing is not None:
             await asyncio.to_thread(target_path.unlink, missing_ok=True)
             raise ConflictError(
@@ -324,6 +332,7 @@ class DocumentService:
 
         document = Document(
             id=document_id,
+            owner_id=owner_id,
             filename=safe_name or safe_name_preview,
             checksum=checksum,
             storage_path=storage_key,
@@ -344,7 +353,11 @@ class DocumentService:
         except IntegrityError as exc:
             await self._repository.rollback()
             await asyncio.to_thread(target_path.unlink, missing_ok=True)
-            conflict_doc = await self._repository.get_by_checksum(checksum)
+            conflict_doc = (
+                await self._repository.get_by_checksum(checksum, owner_id=owner_id)
+                if owner_id is not None
+                else await self._repository.get_by_checksum(checksum)
+            )
             if conflict_doc is not None:
                 raise ConflictError(
                     "A document with identical content already exists.",
@@ -407,23 +420,41 @@ class DocumentService:
         self,
         *,
         status: DocumentStatus | None = None,
+        owner_id: str | None = None,
         limit: int = 50,
         offset: int = 0,
     ) -> DocumentListResponse:
         """List uploaded documents with optional status filtering and pagination."""
-        docs, total = await self._repository.list_documents(
-            status=status,
-            limit=limit,
-            offset=offset,
-        )
+        if owner_id is not None:
+            docs, total = await self._repository.list_documents(
+                status=status,
+                owner_id=owner_id,
+                limit=limit,
+                offset=offset,
+            )
+        else:
+            docs, total = await self._repository.list_documents(
+                status=status,
+                limit=limit,
+                offset=offset,
+            )
         return DocumentListResponse(
             items=[DocumentResponse.model_validate(doc) for doc in docs],
             total=total,
         )
 
-    async def get_document(self, document_id: UUID) -> DocumentResponse:
+    async def get_document(
+        self,
+        document_id: UUID,
+        *,
+        owner_id: str | None = None,
+    ) -> DocumentResponse:
         """Return metadata for a single document or raise NotFoundError."""
-        doc = await self._repository.get_by_id(document_id)
+        doc = (
+            await self._repository.get_by_id(document_id, owner_id=owner_id)
+            if owner_id is not None
+            else await self._repository.get_by_id(document_id)
+        )
         if doc is None:
             raise NotFoundError(
                 f"Document with ID '{document_id}' was not found.",
@@ -431,9 +462,18 @@ class DocumentService:
             )
         return DocumentResponse.model_validate(doc)
 
-    async def get_document_status(self, document_id: UUID) -> DocumentStatusResponse:
+    async def get_document_status(
+        self,
+        document_id: UUID,
+        *,
+        owner_id: str | None = None,
+    ) -> DocumentStatusResponse:
         """Return current document status and latest ingestion job details."""
-        doc = await self._repository.get_by_id(document_id)
+        doc = (
+            await self._repository.get_by_id(document_id, owner_id=owner_id)
+            if owner_id is not None
+            else await self._repository.get_by_id(document_id)
+        )
         if doc is None:
             raise NotFoundError(
                 f"Document with ID '{document_id}' was not found.",
@@ -458,9 +498,18 @@ class DocumentService:
             completed_at=job.completed_at,
         )
 
-    async def delete_document(self, document_id: UUID) -> None:
+    async def delete_document(
+        self,
+        document_id: UUID,
+        *,
+        owner_id: str | None = None,
+    ) -> None:
         """Delete a document from PostgreSQL (cascade) and remove its stored PDF file."""
-        doc = await self._repository.get_by_id(document_id)
+        doc = (
+            await self._repository.get_by_id(document_id, owner_id=owner_id)
+            if owner_id is not None
+            else await self._repository.get_by_id(document_id)
+        )
         if doc is None:
             raise NotFoundError(
                 f"Document with ID '{document_id}' was not found.",
@@ -468,9 +517,10 @@ class DocumentService:
             )
 
         storage_key = doc.storage_path
+        cache_ns = owner_id or doc.owner_id or "global"
         await self._repository.delete_document(doc)
         if self._cache is not None:
-            await self._cache.bump_version()
+            await self._cache.bump_version(namespace=cache_ns)
 
         try:
             target_path = resolve_safe_storage_path(self._settings.storage_dir, storage_key)

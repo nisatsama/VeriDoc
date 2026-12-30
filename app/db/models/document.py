@@ -44,6 +44,7 @@ class Document(Base):
         default=uuid.uuid4,
     )
     filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    owner_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     checksum: Mapped[str] = mapped_column(String(64), nullable=False)
     storage_path: Mapped[str] = mapped_column(String(512), nullable=False, unique=True)
     file_size: Mapped[int] = mapped_column(BigInteger, nullable=False)
@@ -130,7 +131,13 @@ class Document(Base):
             "source_format IN ('pdf', 'docx', 'txt')",
             name="source_format_valid",
         ),
-        Index("ux_documents_checksum", "checksum", unique=True),
+        Index("ix_documents_owner_id", "owner_id"),
+        Index(
+            "ux_documents_owner_checksum",
+            func.coalesce(owner_id, "__global__"),
+            "checksum",
+            unique=True,
+        ),
         Index("ix_documents_status_created_at", "status", desc("created_at")),
         Index("ix_documents_category", "category"),
         Index("ix_documents_source_format", "source_format"),

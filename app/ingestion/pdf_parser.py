@@ -173,6 +173,9 @@ class PyMuPDFParser:
     supported_extensions: tuple[str, ...] = ALLOWED_PDF_EXTENSIONS
     supported_content_types: tuple[str, ...] = ALLOWED_PDF_CONTENT_TYPES
 
+    def __init__(self, *, max_pages: int = 500) -> None:
+        self._max_pages = max(1, int(max_pages))
+
     def parse(self, file_path: Path) -> ParsedDocument:
         """Parse a PDF file into a ParsedDocument with 1-indexed page numbers."""
         if not file_path.exists() or not file_path.is_file():
@@ -197,6 +200,12 @@ class PyMuPDFParser:
             page_count = doc.page_count
             if page_count <= 0:
                 raise EmptyPDFError(f"PDF file '{file_path.name}' contains zero pages.")
+            if page_count > self._max_pages:
+                raise PDFParsingError(
+                    f"PDF file '{file_path.name}' exceeds maximum allowed pages "
+                    f"({page_count} > {self._max_pages}).",
+                    code=ErrorCode.UNSAFE_FILE,
+                )
 
             metadata = _extract_pdf_metadata(doc)
             pages: list[ParsedPage] = []

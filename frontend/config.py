@@ -3,7 +3,7 @@
 from functools import lru_cache
 from typing import Annotated
 
-from pydantic import Field, field_validator
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -20,6 +20,7 @@ class FrontendSettings(BaseSettings):
     app_name: str = Field(default="VeriDoc", min_length=1, max_length=100)
     backend_base_url: str = Field(default="http://localhost:8000", min_length=1)
     api_v1_prefix: str = Field(default="/api/v1", min_length=1)
+    veridoc_api_key: SecretStr | None = Field(default=None)
     request_timeout_seconds: Annotated[float, Field(gt=0.0, le=300.0)] = 35.0
     upload_timeout_seconds: Annotated[float, Field(gt=0.0, le=300.0)] = 60.0
     max_upload_size_mb: Annotated[int, Field(ge=1, le=200)] = 20

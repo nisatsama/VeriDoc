@@ -13,7 +13,7 @@ from app.api.v1.router import api_router
 from app.core.config import Settings, get_settings
 from app.core.exceptions import register_exception_handlers
 from app.core.logging import configure_logging
-from app.core.middleware import RequestIDMiddleware
+from app.core.middleware import RequestIDMiddleware, SecurityHeadersMiddleware
 from app.db.session import create_async_engine_from_settings, create_session_factory
 from app.workers.queue import create_redis_pool
 
@@ -37,6 +37,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             extra={"error_type": type(exc).__name__},
         )
     app.state.redis_pool = redis_pool
+
+    for warning_msg in settings.security_posture_warnings():
+        logger.warning("Security posture warning: %s", warning_msg)
 
     logger.info(
         "Application startup complete",
@@ -82,10 +85,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         CORSMiddleware,
         allow_origins=resolved_settings.cors_origins,
         allow_credentials=False,
-        allow_methods=["*"],
-        allow_headers=["*"],
+        allow_methods=resolved_settings.cors_allow_methods,
+        allow_headers=resolved_settings.cors_allow_headers,
         expose_headers=["X-Request-ID"],
     )
+    application.add_middleware(SecurityHeadersMiddleware)
     application.add_middleware(RequestIDMiddleware)
 
     register_exception_handlers(application)

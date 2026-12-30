@@ -28,6 +28,7 @@ class PgVectorSearcher:
         document_ids: Sequence[UUID] | None = None,
         only_completed_documents: bool = True,
         filters: RetrievalFilters | None = None,
+        owner_id: str | None = None,
     ) -> list[VectorSearchHit]:
         """Embed query and return ranked semantic hits from pgvector."""
         if top_k <= 0:
@@ -38,21 +39,19 @@ class PgVectorSearcher:
             return []
 
         query_embedding = self._embedder.embed_query(cleaned)
+        search_kwargs: dict[str, object] = {
+            "top_k": top_k,
+            "document_ids": document_ids,
+            "only_completed_documents": only_completed_documents,
+        }
         if filters is not None and not filters.is_empty:
-            results = await self._chunk_repository.search_similar(
-                query_embedding,
-                top_k=top_k,
-                document_ids=document_ids,
-                only_completed_documents=only_completed_documents,
-                filters=filters,
-            )
-        else:
-            results = await self._chunk_repository.search_similar(
-                query_embedding,
-                top_k=top_k,
-                document_ids=document_ids,
-                only_completed_documents=only_completed_documents,
-            )
+            search_kwargs["filters"] = filters
+        if owner_id is not None:
+            search_kwargs["owner_id"] = owner_id
+        results = await self._chunk_repository.search_similar(
+            query_embedding,
+            **search_kwargs,  # type: ignore[arg-type]
+        )
 
         return [
             VectorSearchHit(

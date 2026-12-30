@@ -1,11 +1,17 @@
-"""Pydantic v2 request and response schemas for grounded Q&A endpoints."""
+"""Pydantic v2 request and response schemas for grounded Q&A and history endpoints."""
 
+import re
+from datetime import datetime
+from typing import Any
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.core.constants import AnswerStatus
 from app.llm.provider import TokenUsage
+from app.retrieval.models import RetrievalMode
+
+_CONVERSATION_ID_RE = re.compile(r"^[A-Za-z0-9._:-]{1,64}$")
 
 
 class ChatQueryRequest(BaseModel):
@@ -17,6 +23,12 @@ class ChatQueryRequest(BaseModel):
     document_ids: list[UUID] | None = Field(default=None)
     top_k: int | None = Field(default=None, ge=1, le=20)
     use_reranker: bool = Field(default=False)
+    conversation_id: str | None = Field(default=None, max_length=64)
+    retrieval_mode: RetrievalMode | None = Field(default=None)
+    categories: list[str] | None = Field(default=None)
+    source_formats: list[str] | None = Field(default=None)
+    languages: list[str] | None = Field(default=None)
+    section_query: str | None = Field(default=None, max_length=200)
 
     @field_validator("question")
     @classmethod
@@ -26,6 +38,16 @@ class ChatQueryRequest(BaseModel):
         if not stripped:
             raise ValueError("question must not be empty")
         return stripped
+
+    @field_validator("conversation_id")
+    @classmethod
+    def validate_conversation_id(cls, value: str | None) -> str | None:
+        """Reject unsafe characters in caller-supplied conversation identifiers."""
+        if value is None or not value:
+            return None
+        if not _CONVERSATION_ID_RE.match(value):
+            raise ValueError("conversation_id must match ^[A-Za-z0-9._:-]{1,64}$")
+        return value
 
 
 class VerifiedCitationResponse(BaseModel):
@@ -80,6 +102,12 @@ class GenerationMetadataResponse(BaseModel):
     lexical_hit_count: int = Field(ge=0)
     vector_hit_count: int = Field(ge=0)
     reranked: bool
+    conversation_id: str | None = None
+    context_tokens_used: int | None = Field(default=None, ge=0)
+    context_chunks_dropped: int = Field(default=0, ge=0)
+    history_turns_used: int = Field(default=0, ge=0)
+    supporting_facts: list[str] = Field(default_factory=list)
+    contradictions_noted: list[str] = Field(default_factory=list)
 
 
 class ChatQueryResponse(BaseModel):
@@ -98,3 +126,33 @@ class ChatQueryResponse(BaseModel):
     evidence_references: list[EvidenceReferenceResponse]
     evidence: list[EvidenceChunkResponse]
     metadata: GenerationMetadataResponse
+
+
+class ChatHistoryItemResponse(BaseModel):
+    """Serialized historical Q&A turn from query_logs."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    query_id: UUID
+    request_id: str
+    conversation_id: str | None = None
+    question: str
+    answer: str
+    abstained: bool
+    citations: list[dict[str, Any]] = Field(default_factory=list)
+    status: str
+    provider: str
+    model: str
+    latency_ms: int = Field(ge=0)
+    created_at: datetime
+
+
+class ChatHistoryListResponse(BaseModel):
+    """Paginated response payload for GET /api/v1/chat/history."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    items: list[ChatHistoryItemResponse]
+    total: int = Field(ge=0)
+    limit: int = Field(ge=1)
+    offset: int = Field(ge=0)

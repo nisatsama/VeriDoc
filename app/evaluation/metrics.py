@@ -31,16 +31,18 @@ def from_retrieved_chunk(
     chunk: RetrievedChunk,
     *,
     filename_to_doc_key: dict[str, str],
+    rank: int | None = None,
 ) -> RetrievalCandidate:
     """Convert an application RetrievedChunk into a stable RetrievalCandidate."""
     doc_key = filename_to_doc_key.get(chunk.filename, chunk.filename)
+    score = chunk.rerank_score if chunk.rerank_score is not None else chunk.rrf_score
     return RetrievalCandidate(
         chunk_id=str(chunk.chunk_id),
         doc_key=doc_key,
         page_number=chunk.page_number,
         content=chunk.content,
-        score=chunk.score,
-        rank=chunk.rank,
+        score=score,
+        rank=rank,
     )
 
 

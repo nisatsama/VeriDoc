@@ -49,6 +49,12 @@ class VeriDocAPIClient:
             transport=self._transport,
         )
 
+    def _default_headers(self) -> dict[str, str]:
+        if self.settings.veridoc_api_key is None:
+            return {}
+        raw_key = self.settings.veridoc_api_key.get_secret_value().strip()
+        return {"X-API-Key": raw_key} if raw_key else {}
+
     def _request(
         self,
         method: str,
@@ -59,6 +65,7 @@ class VeriDocAPIClient:
         files: dict[str, tuple[str, bytes, str]] | None = None,
         timeout_seconds: float | None = None,
     ) -> httpx.Response:
+        headers = self._default_headers()
         if self._external_client is not None:
             try:
                 return self._external_client.request(
@@ -67,6 +74,7 @@ class VeriDocAPIClient:
                     params=params,
                     json=json,
                     files=files,
+                    headers=headers or None,
                 )
             except httpx.TimeoutException as exc:
                 logger.warning("Backend request timed out", extra={"method": method, "path": path})
@@ -90,6 +98,7 @@ class VeriDocAPIClient:
                     params=params,
                     json=json,
                     files=files,
+                    headers=headers or None,
                 )
             except httpx.TimeoutException as exc:
                 logger.warning("Backend request timed out", extra={"method": method, "path": path})

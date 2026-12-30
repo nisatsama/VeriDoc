@@ -62,7 +62,14 @@ class MetricsRegistry:
         self._histograms: dict[tuple[str, tuple[tuple[str, str], ...]], _HistogramState] = {}
         self._histogram_help: dict[str, str] = {}
 
-    def inc(self, name: str, *, labels: dict[str, str] | None = None, amount: float = 1.0, help_text: str = "") -> None:
+    def inc(
+        self,
+        name: str,
+        *,
+        labels: dict[str, str] | None = None,
+        amount: float = 1.0,
+        help_text: str = "",
+    ) -> None:
         """Increment a monotonic counter metric."""
         label_tuple = tuple(sorted((labels or {}).items()))
         with self._lock:
@@ -71,7 +78,9 @@ class MetricsRegistry:
             key = (name, label_tuple)
             self._counters[key] = self._counters.get(key, 0.0) + amount
 
-    def observe(self, name: str, value: float, *, labels: dict[str, str] | None = None, help_text: str = "") -> None:
+    def observe(
+        self, name: str, value: float, *, labels: dict[str, str] | None = None, help_text: str = ""
+    ) -> None:
         """Record an observation in a latency histogram metric."""
         label_tuple = tuple(sorted((labels or {}).items()))
         with self._lock:

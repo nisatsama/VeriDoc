@@ -200,3 +200,72 @@ class SentenceTransformerEmbedder:
                 results.append([float(x) for x in row])
 
         return results
+
+
+class CachedQueryEmbedder:
+    """Bounded LRU+TTL cache wrapping embed_query() on any EmbeddingProvider."""
+
+    def __init__(
+        self,
+        delegate: EmbeddingProvider,
+        *,
+        max_entries: int = 256,
+        ttl_seconds: float = 3600.0,
+    ) -> None:
+        if max_entries <= 0:
+            raise ValueError("max_entries must be positive")
+        self._delegate = delegate
+        self._max_entries = max_entries
+        self._ttl_seconds = ttl_seconds
+        self._cache: dict[str, tuple[float, list[float]]] = {}
+        self.cache_hits: int = 0
+        self.cache_misses: int = 0
+
+    @property
+    def model_name(self) -> str:
+        """Delegate embedding model identifier."""
+        return self._delegate.model_name
+
+    @property
+    def dimension(self) -> int:
+        """Delegate embedding vector dimensionality."""
+        return self._delegate.dimension
+
+    def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
+        """Pass batch document embeddings straight through (uncached)."""
+        return self._delegate.embed_documents(texts)
+
+    def embed_query(self, query: str) -> list[float]:
+        """Return cached query vector when fresh, else compute and store."""
+        import time
+
+        normalized = " ".join(query.strip().split())
+        if not normalized:
+            raise ValueError("Query text must not be empty.")
+        key = f"{self.model_name}:{self.dimension}:{normalized}"
+
+        now = time.monotonic()
+        entry = self._cache.get(key)
+        if entry is not None:
+            expires_at, vector = entry
+            if now < expires_at:
+                self.cache_hits += 1
+                # Refresh insertion order for LRU eviction.
+                self._cache.pop(key)
+                self._cache[key] = entry
+                return list(vector)
+            self._cache.pop(key, None)
+
+        self.cache_misses += 1
+        computed = self._delegate.embed_query(normalized)
+        self._cache[key] = (now + self._ttl_seconds, list(computed))
+        while len(self._cache) > self._max_entries:
+            oldest_key = next(iter(self._cache))
+            self._cache.pop(oldest_key, None)
+        return computed
+
+    def clear(self) -> None:
+        """Clear cached query vectors and reset counters."""
+        self._cache.clear()
+        self.cache_hits = 0
+        self.cache_misses = 0

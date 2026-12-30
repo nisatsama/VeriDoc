@@ -4,7 +4,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from uuid import UUID
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.constants import DocumentStatus
@@ -47,9 +47,18 @@ class ChunkSearchResult:
 class ChunkRepository:
     """Persists chunk embeddings and executes pgvector similarity queries."""
 
-    def __init__(self, session: AsyncSession, *, embedding_dimension: int = 384) -> None:
+    def __init__(
+        self,
+        session: AsyncSession,
+        *,
+        embedding_dimension: int = 384,
+        ef_search: int | None = None,
+    ) -> None:
         self._session = session
         self._embedding_dimension = embedding_dimension
+        if ef_search is not None and (ef_search < 1 or ef_search > 1000):
+            raise ValueError("ef_search must be between 1 and 1000")
+        self._ef_search = ef_search
 
     async def replace_document_chunks(
         self,
@@ -122,6 +131,10 @@ class ChunkRepository:
             .join(Document, Document.id == DocumentChunk.document_id)
             .where(DocumentChunk.id.in_(unique_ids))
         )
+        if self._ef_search is not None and self._ef_search != 40:
+            # Validated integer literal avoids SQL injection and scopes tuning to the transaction.
+            await self._session.execute(text(f"SET LOCAL hnsw.ef_search = {int(self._ef_search)}"))
+
         rows = (await self._session.execute(stmt)).all()
         return {
             row.id: PersistedChunkRecord(
@@ -202,6 +215,10 @@ class ChunkRepository:
                     .replace("_", "\\_")
                 )
                 stmt = stmt.where(DocumentChunk.section_title.ilike(f"%{escaped}%", escape="\\"))
+
+        if self._ef_search is not None and self._ef_search != 40:
+            # Validated integer literal avoids SQL injection and scopes tuning to the transaction.
+            await self._session.execute(text(f"SET LOCAL hnsw.ef_search = {int(self._ef_search)}"))
 
         rows = (await self._session.execute(stmt)).all()
         return [

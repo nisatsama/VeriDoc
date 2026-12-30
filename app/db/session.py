@@ -25,6 +25,7 @@ def create_async_engine_from_settings(settings: Settings) -> AsyncEngine:
         echo=settings.db_echo,
         pool_size=settings.db_pool_size,
         max_overflow=settings.db_max_overflow,
+        pool_recycle=settings.db_pool_recycle_seconds,
         pool_pre_ping=True,
         connect_args={"timeout": settings.db_connect_timeout_seconds},
     )

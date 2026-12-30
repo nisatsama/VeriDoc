@@ -10,6 +10,7 @@ from uuid import UUID
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.core.cache import CacheBackendProtocol
 from app.core.config import Settings
 from app.core.constants import ErrorCode
 from app.core.exceptions import (
@@ -102,10 +103,12 @@ class IngestionService:
         session_factory: async_sessionmaker[AsyncSession],
         pipeline: IngestionPipeline,
         settings: Settings,
+        cache: CacheBackendProtocol | None = None,
     ) -> None:
         self._session_factory = session_factory
         self._pipeline = pipeline
         self._settings = settings
+        self._cache = cache
 
     async def process_job(
         self,
@@ -233,6 +236,9 @@ class IngestionService:
                 extra={"document_id": str(document_id), "job_id": str(job_id)},
             )
             return IngestionExecutionResult(outcome=ExecutionOutcome.SKIPPED_MISSING)
+
+        if self._cache is not None:
+            await self._cache.bump_version()
 
         logger.info(
             "Ingestion job completed",

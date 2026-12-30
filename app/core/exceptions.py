@@ -211,6 +211,24 @@ class EmbeddingError(VeriDocError):
         )
 
 
+class RerankerError(VeriDocError):
+    """Raised when an enabled reranker model fails to load or score candidates."""
+
+    def __init__(
+        self,
+        message: str = "Failed to rerank retrieved candidates.",
+        *,
+        code: str = ErrorCode.RERANKER_ERROR,
+        details: Any = None,
+    ) -> None:
+        super().__init__(
+            message,
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            code=code,
+            details=details,
+        )
+
+
 class LLMConfigurationError(VeriDocError):
     """Raised when the configured LLM provider is missing required configuration."""
 

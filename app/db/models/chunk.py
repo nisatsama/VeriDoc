@@ -12,6 +12,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    String,
     Text,
     UniqueConstraint,
     func,
@@ -49,6 +50,8 @@ class DocumentChunk(Base):
     page_number: Mapped[int] = mapped_column(Integer, nullable=False)
     chunk_index: Mapped[int] = mapped_column(Integer, nullable=False)
     token_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    section_title: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    section_level: Mapped[int | None] = mapped_column(Integer, nullable=True)
     embedding: Mapped[Any] = mapped_column(Vector(384), nullable=False)
     search_vector: Mapped[Any] = mapped_column(
         TSVECTOR,

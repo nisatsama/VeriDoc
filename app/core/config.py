@@ -54,6 +54,11 @@ class Settings(BaseSettings):
     chunk_size_chars: Annotated[int, Field(ge=100, le=10000)] = 1000
     chunk_overlap_chars: Annotated[int, Field(ge=0, le=2000)] = 150
 
+    nlp_enrichment_enabled: bool = Field(default=True)
+    nlp_max_keyphrases: Annotated[int, Field(ge=1, le=50)] = 10
+    nlp_max_entities: Annotated[int, Field(ge=1, le=500)] = 100
+    nlp_summary_sentences: Annotated[int, Field(ge=1, le=10)] = 3
+
     redis_url: SecretStr = Field(default=SecretStr("redis://localhost:6379/0"))
     redis_connect_timeout_seconds: Annotated[float, Field(gt=0.0, le=30.0)] = 3.0
     ingestion_max_retries: Annotated[int, Field(ge=0, le=10)] = 2

@@ -1,9 +1,10 @@
 """Pydantic v2 schemas for document management endpoints."""
 
 from datetime import datetime
+from typing import Any
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.constants import DocumentStatus
 
@@ -19,6 +20,17 @@ class DocumentResponse(BaseModel):
     content_type: str
     status: DocumentStatus
     page_count: int | None = None
+    source_format: str = "pdf"
+    title: str | None = None
+    author: str | None = None
+    language: str | None = None
+    category: str | None = None
+    category_confidence: float | None = None
+    summary: str | None = None
+    keywords: list[dict[str, Any]] = Field(default_factory=list)
+    entities: list[dict[str, Any]] = Field(default_factory=list)
+    structure_metadata: dict[str, Any] = Field(default_factory=dict)
+    nlp_metadata: dict[str, Any] = Field(default_factory=dict)
     created_at: datetime
     updated_at: datetime
 

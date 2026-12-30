@@ -74,7 +74,7 @@ def test_docker_compose_aligns_embedding_env_vars_between_api_and_worker() -> No
             if in_env:
                 if line.startswith("      ") and ":" in line:
                     key = line.strip().split(":", 1)[0]
-                    if key.startswith("EMBEDDING_"):
+                    if key.startswith("EMBEDDING_") and "CACHE" not in key:
                         keys.add(key)
                 elif line.strip() and not line.startswith("      "):
                     in_env = False

@@ -28,8 +28,8 @@ from frontend.models import (
     VerifiedCitationModel,
 )
 from frontend.pages.chat import build_chat_request
-from frontend.pages.documents import handle_pdf_upload
-from frontend.validation import validate_pdf_upload
+from frontend.pages.documents import handle_document_upload, handle_pdf_upload
+from frontend.validation import DOCX_CONTENT_TYPE, validate_document_upload, validate_pdf_upload
 from pydantic import ValidationError
 
 SAMPLE_PDF = b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n"
@@ -99,6 +99,83 @@ def test_validate_pdf_upload_accepts_valid_pdf_and_rejects_invalid_inputs() -> N
             content=b"NOT_A_PDF_HEADER",
             max_size_bytes=1024 * 1024,
         )
+
+
+@pytest.mark.unit
+def test_validate_and_handle_multiformat_document_upload() -> None:
+    """Frontend validation and upload handler accept PDF, DOCX, and TXT safely."""
+    name, mime = validate_document_upload(
+        filename="../report.docx",
+        content=b"PK\x03\x04zip-body",
+        max_size_bytes=1024,
+        content_type="application/octet-stream",
+    )
+    assert (name, mime) == ("report.docx", DOCX_CONTENT_TYPE)
+
+    name, mime = validate_document_upload(
+        filename="notes.txt",
+        content=b"Plain text content",
+        max_size_bytes=1024,
+        content_type="text/plain",
+    )
+    assert (name, mime) == ("notes.txt", "text/plain")
+
+    with pytest.raises(FileValidationError) as bad_docx:
+        validate_document_upload(
+            filename="fake.docx",
+            content=b"not-a-zip",
+            max_size_bytes=1024,
+            content_type=DOCX_CONTENT_TYPE,
+        )
+    assert bad_docx.value.code == "INVALID_DOCX"
+
+    with pytest.raises(FileValidationError) as bad_txt:
+        validate_document_upload(
+            filename="bin.txt",
+            content=b"abc\x00def",
+            max_size_bytes=1024,
+            content_type="text/plain",
+        )
+    assert bad_txt.value.code == "INVALID_TXT"
+
+    with pytest.raises(FileValidationError) as bad_ext:
+        validate_document_upload(
+            filename="sheet.csv",
+            content=b"a,b\n1,2\n",
+            max_size_bytes=1024,
+            content_type="text/csv",
+        )
+    assert bad_ext.value.code == "INVALID_FILE_TYPE"
+
+    seen: list[tuple[str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((request.method, request.url.path))
+        return httpx.Response(
+            202,
+            json={
+                "document_id": str(uuid.uuid4()),
+                "job_id": str(uuid.uuid4()),
+                "filename": "notes.txt",
+                "checksum": "b" * 64,
+                "file_size": 18,
+                "status": "QUEUED",
+                "created_at": "2026-12-30T12:00:00Z",
+            },
+        )
+
+    client = VeriDocAPIClient(
+        settings=_make_settings(),
+        transport=httpx.MockTransport(handler),
+    )
+    uploaded = handle_document_upload(
+        client=client,
+        filename="notes.txt",
+        content=b"Plain text content",
+        content_type="text/plain",
+    )
+    assert uploaded.filename == "notes.txt"
+    assert seen == [("POST", "/api/v1/documents/upload")]
 
 
 @pytest.mark.unit

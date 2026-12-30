@@ -23,7 +23,28 @@ from frontend.models import (
     DocumentUploadResponseModel,
 )
 from frontend.pages import render_backend_error
-from frontend.validation import validate_pdf_upload
+from frontend.validation import validate_document_upload, validate_pdf_upload
+
+
+def handle_document_upload(
+    *,
+    client: VeriDocAPIClient,
+    filename: str,
+    content: bytes,
+    content_type: str | None = None,
+) -> DocumentUploadResponseModel:
+    """Validate a PDF, DOCX, or TXT file client-side and upload to backend."""
+    clean_name, canonical_mime = validate_document_upload(
+        filename=filename,
+        content=content,
+        max_size_bytes=client.settings.max_upload_size_bytes,
+        content_type=content_type,
+    )
+    return client.upload_document(
+        filename=clean_name,
+        content=content,
+        content_type=canonical_mime,
+    )
 
 
 def handle_pdf_upload(
@@ -48,16 +69,15 @@ def handle_pdf_upload(
 
 
 def render_upload_section(client: VeriDocAPIClient) -> None:
-    """Render the PDF upload widget and submission feedback."""
-    st.subheader("Upload PDF Document")
+    """Render the multi-format document upload widget and submission feedback."""
+    st.subheader("Upload Document")
     st.caption(
-        f"Accepted format: `.pdf` up to {client.settings.max_upload_size_mb} MB "
-        "(verified for `.pdf` extension and `%PDF-` header)."
+        f"Accepted formats: `.pdf`, `.docx`, `.txt` up to {client.settings.max_upload_size_mb} MB."
     )
 
     uploaded_file = st.file_uploader(
-        "Choose a PDF document",
-        type=["pdf"],
+        "Choose a PDF, DOCX, or TXT document",
+        type=["pdf", "docx", "txt"],
         accept_multiple_files=False,
         key="veridoc_pdf_uploader",
     )
@@ -67,7 +87,7 @@ def render_upload_section(client: VeriDocAPIClient) -> None:
         st.caption(f"Selected: `{uploaded_file.name}` — {format_file_size(len(raw_bytes))}")
 
     submit_clicked = st.button(
-        "Submit PDF for Ingestion",
+        "Submit Document for Ingestion",
         key="submit_pdf_upload_btn",
         type="primary",
         disabled=uploaded_file is None,
@@ -75,10 +95,10 @@ def render_upload_section(client: VeriDocAPIClient) -> None:
 
     if submit_clicked and uploaded_file is not None:
         raw_bytes = uploaded_file.getvalue()
-        mime_type = getattr(uploaded_file, "type", "application/pdf") or "application/pdf"
-        with st.spinner("Validating and uploading PDF to backend..."):
+        mime_type = getattr(uploaded_file, "type", None) or None
+        with st.spinner("Validating and uploading document to backend..."):
             try:
-                upload_result = handle_pdf_upload(
+                upload_result = handle_document_upload(
                     client=client,
                     filename=uploaded_file.name,
                     content=raw_bytes,

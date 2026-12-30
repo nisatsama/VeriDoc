@@ -59,9 +59,9 @@ class Settings(BaseSettings):
     storage_dir: Path = Field(default=Path("storage"))
     max_upload_size_mb: Annotated[int, Field(ge=1, le=200)] = 20
     max_pdf_pages: Annotated[int, Field(ge=1, le=5000)] = 500
-    docx_max_uncompressed_bytes: Annotated[
-        int, Field(ge=1024 * 1024, le=1024 * 1024 * 1024)
-    ] = 100 * 1024 * 1024
+    docx_max_uncompressed_bytes: Annotated[int, Field(ge=1024 * 1024, le=1024 * 1024 * 1024)] = (
+        100 * 1024 * 1024
+    )
     docx_max_compression_ratio: Annotated[int, Field(ge=1, le=1000)] = 100
     docx_max_archive_entries: Annotated[int, Field(ge=1, le=10000)] = 1000
     embedding_model_name: str = Field(default="BAAI/bge-small-en-v1.5", min_length=1)

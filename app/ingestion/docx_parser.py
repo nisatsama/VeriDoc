@@ -91,6 +91,10 @@ class DocxParser:
                 max_entries=self._max_archive_entries,
             )
         except BadRequestError as exc:
+            if exc.code == ErrorCode.INVALID_DOCX:
+                raise CorruptedDocumentError(
+                    f"DOCX file '{file_path.name}' is corrupted or unreadable."
+                ) from exc
             raise DocumentParsingError(exc.message, code=exc.code) from exc
 
         try:

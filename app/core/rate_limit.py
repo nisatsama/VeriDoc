@@ -39,7 +39,9 @@ class RateLimiterProtocol(Protocol):
         """Increment and check whether the request is within the allowed quota."""
 
 
-def _build_window_key(bucket: str, subject: str, window_seconds: int, now_ts: float) -> tuple[str, int]:
+def _build_window_key(
+    bucket: str, subject: str, window_seconds: int, now_ts: float
+) -> tuple[str, int]:
     digest = hashlib.sha256(subject.encode("utf-8")).hexdigest()[:24]
     window_id = int(now_ts // window_seconds)
     retry_after = max(1, window_seconds - int(now_ts % window_seconds))
@@ -79,7 +81,11 @@ class RedisRateLimiter:
         except (RedisError, OSError, TimeoutError, ValueError) as exc:
             logger.warning(
                 "Redis rate limiter check failed",
-                extra={"bucket": bucket, "fail_open": self._fail_open, "error_type": type(exc).__name__},
+                extra={
+                    "bucket": bucket,
+                    "fail_open": self._fail_open,
+                    "error_type": type(exc).__name__,
+                },
             )
             if self._fail_open:
                 return RateLimitResult(

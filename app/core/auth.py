@@ -49,7 +49,7 @@ def _sanitize_namespace(raw: str, *, fallback_digest: str) -> str:
 
 
 def parse_api_key_registry(raw_config: str | None) -> list[tuple[str, str]]:
-    """Parse AUTH_API_KEYS (JSON dict/list or comma-separated `[namespace:]key`) into (ns, sha256)."""
+    """Parse AUTH_API_KEYS (JSON dict/list or CSV `[namespace:]key`) into (ns, sha256) pairs."""
     if not raw_config:
         return []
     stripped = raw_config.strip()

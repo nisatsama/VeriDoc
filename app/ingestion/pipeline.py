@@ -57,7 +57,12 @@ class IngestionPipeline:
             else None
         )
         return cls(
-            parser=build_default_parser_registry(),
+            parser=build_default_parser_registry(
+                max_pdf_pages=settings.max_pdf_pages,
+                docx_max_uncompressed_bytes=settings.docx_max_uncompressed_bytes,
+                docx_max_compression_ratio=settings.docx_max_compression_ratio,
+                docx_max_archive_entries=settings.docx_max_archive_entries,
+            ),
             chunker=StructureAwareChunker(
                 chunk_size=settings.chunk_size_chars,
                 chunk_overlap=settings.chunk_overlap_chars,

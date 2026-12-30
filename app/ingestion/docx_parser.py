@@ -11,10 +11,12 @@ from docx.text.paragraph import Paragraph
 
 from app.core.constants import DOCX_CONTENT_TYPE, ErrorCode
 from app.core.exceptions import (
+    BadRequestError,
     CorruptedDocumentError,
     DocumentParsingError,
     EmptyDocumentError,
 )
+from app.core.security import validate_docx_archive_safety
 from app.ingestion.models import (
     DocumentMetadata,
     ParsedDocument,
@@ -62,6 +64,17 @@ class DocxParser:
     supported_extensions: tuple[str, ...] = (".docx",)
     supported_content_types: tuple[str, ...] = (DOCX_CONTENT_TYPE,)
 
+    def __init__(
+        self,
+        *,
+        max_uncompressed_bytes: int = 100 * 1024 * 1024,
+        max_compression_ratio: int = 100,
+        max_archive_entries: int = 1000,
+    ) -> None:
+        self._max_uncompressed_bytes = max_uncompressed_bytes
+        self._max_compression_ratio = max_compression_ratio
+        self._max_archive_entries = max_archive_entries
+
     def parse(self, file_path: Path) -> ParsedDocument:
         """Parse a DOCX file into a structured ParsedDocument."""
         if not file_path.exists() or not file_path.is_file():
@@ -69,6 +82,16 @@ class DocxParser:
                 f"DOCX file '{file_path.name}' was not found.",
                 code=ErrorCode.INVALID_DOCX,
             )
+
+        try:
+            validate_docx_archive_safety(
+                file_path,
+                max_uncompressed_bytes=self._max_uncompressed_bytes,
+                max_compression_ratio=self._max_compression_ratio,
+                max_entries=self._max_archive_entries,
+            )
+        except BadRequestError as exc:
+            raise DocumentParsingError(exc.message, code=exc.code) from exc
 
         try:
             doc = DocxDocument(str(file_path))

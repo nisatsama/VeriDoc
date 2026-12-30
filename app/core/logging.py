@@ -3,10 +3,13 @@
 import json
 import logging
 import sys
+from contextvars import ContextVar
 from datetime import UTC, datetime
 from typing import Any
 
 from app.core.constants import LogFormat
+
+request_id_var: ContextVar[str | None] = ContextVar("veridoc_request_id", default=None)
 
 _RESERVED_RECORD_ATTRS = {
     "args",
@@ -54,6 +57,10 @@ class JsonLogFormatter(logging.Formatter):
         }
         if extra_fields:
             payload["context"] = extra_fields
+
+        current_request_id = request_id_var.get()
+        if current_request_id and "request_id" not in extra_fields:
+            payload.setdefault("context", {})["request_id"] = current_request_id
 
         if record.exc_info:
             payload["exception"] = self.formatException(record.exc_info)

@@ -156,6 +156,42 @@ def test_request_id_sanitization_rejects_crlf_and_unsafe_headers(
 
 
 @pytest.mark.unit
+def test_global_request_id_middleware_applies_to_all_routes_and_errors(
+    test_settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every HTTP response (including non-chat routes and errors) receives X-Request-ID."""
+
+    async def _no_redis(_settings: Any) -> None:
+        return None
+
+    monkeypatch.setattr("app.main.create_redis_pool", _no_redis)
+    app = create_app(settings=test_settings)
+
+    @app.get("/_test/error-probe")
+    async def _boom() -> None:
+        raise RuntimeError("boom")
+
+    with TestClient(app, raise_server_exceptions=False) as client:
+        gen_resp = client.get("/health")
+        assert re.fullmatch(r"[0-9a-f]{32}", gen_resp.headers["X-Request-ID"])
+
+        echo_resp = client.get("/health", headers={"X-Request-ID": "global-trace_01"})
+        assert echo_resp.headers["X-Request-ID"] == "global-trace_01"
+
+        unsafe_resp = client.get("/health", headers={"X-Request-ID": "evil;header=1"})
+        assert re.fullmatch(r"[0-9a-f]{32}", unsafe_resp.headers["X-Request-ID"])
+
+        err_resp = client.get("/_test/error-probe", headers={"X-Request-ID": "err-trace-99"})
+        assert err_resp.status_code == 500
+        assert err_resp.headers["X-Request-ID"] == "err-trace-99"
+
+        not_found = client.get("/does-not-exist", headers={"X-Request-ID": "nf-trace-1"})
+        assert not_found.status_code == 404
+        assert not_found.headers["X-Request-ID"] == "nf-trace-1"
+
+
+@pytest.mark.unit
 def test_chat_query_request_validation_boundaries(
     test_settings: Settings,
     monkeypatch: pytest.MonkeyPatch,

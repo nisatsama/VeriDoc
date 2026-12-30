@@ -81,6 +81,10 @@ class Settings(BaseSettings):
     llm_max_output_tokens: Annotated[int, Field(ge=64, le=8192)] = 1024
     llm_timeout_seconds: Annotated[float, Field(gt=0.0, le=300.0)] = 30.0
 
+    rag_context_token_budget: Annotated[int, Field(ge=256, le=32000)] = 3000
+    rag_max_history_turns: Annotated[int, Field(ge=0, le=20)] = 4
+    rag_history_token_budget: Annotated[int, Field(ge=0, le=8000)] = 600
+
     eval_default_dataset_version: str = Field(default="v1", min_length=1, max_length=32)
     eval_stale_timeout_seconds: Annotated[int, Field(ge=5, le=86400)] = 300
     eval_heartbeat_interval_seconds: Annotated[float, Field(gt=0.0, le=300.0)] = 60.0

@@ -36,20 +36,22 @@ class RetrievalFilters:
         """Normalize caller filter inputs cleanly (trimmed, deduplicated, lowercase codes)."""
         cleaned_section = section_query.strip() if section_query else None
         return cls(
-            categories=tuple(dict.fromkeys(c.strip().lower() for c in (categories or ()) if c.strip())),
+            categories=tuple(
+                dict.fromkeys(c.strip().lower() for c in (categories or ()) if c.strip())
+            ),
             source_formats=tuple(
                 dict.fromkeys(f.strip().lower() for f in (source_formats or ()) if f.strip())
             ),
-            languages=tuple(dict.fromkeys(lang.strip().lower() for lang in (languages or ()) if lang.strip())),
+            languages=tuple(
+                dict.fromkeys(lang.strip().lower() for lang in (languages or ()) if lang.strip())
+            ),
             section_query=cleaned_section or None,
         )
 
     @property
     def is_empty(self) -> bool:
         """Return True when no metadata constraints are configured."""
-        return not (
-            self.categories or self.source_formats or self.languages or self.section_query
-        )
+        return not (self.categories or self.source_formats or self.languages or self.section_query)
 
 
 @dataclass(frozen=True, slots=True)

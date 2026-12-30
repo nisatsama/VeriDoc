@@ -187,9 +187,7 @@ class PostgresLexicalSearcher:
                 stmt = stmt.where(func.lower(Document.language).in_(list(filters.languages)))
             if filters.section_query:
                 escaped_sec = f"%{escape_like_pattern(filters.section_query)}%"
-                stmt = stmt.where(
-                    DocumentChunk.section_title.ilike(escaped_sec, escape="\\")
-                )
+                stmt = stmt.where(DocumentChunk.section_title.ilike(escaped_sec, escape="\\"))
 
         rows = (await self._session.execute(stmt)).all()
         hits: list[LexicalSearchHit] = []

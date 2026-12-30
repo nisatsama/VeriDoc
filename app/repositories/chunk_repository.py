@@ -201,9 +201,7 @@ class ChunkRepository:
                     .replace("%", "\\%")
                     .replace("_", "\\_")
                 )
-                stmt = stmt.where(
-                    DocumentChunk.section_title.ilike(f"%{escaped}%", escape="\\")
-                )
+                stmt = stmt.where(DocumentChunk.section_title.ilike(f"%{escaped}%", escape="\\"))
 
         rows = (await self._session.execute(stmt)).all()
         return [

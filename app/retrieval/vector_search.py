@@ -38,13 +38,21 @@ class PgVectorSearcher:
             return []
 
         query_embedding = self._embedder.embed_query(cleaned)
-        results = await self._chunk_repository.search_similar(
-            query_embedding,
-            top_k=top_k,
-            document_ids=document_ids,
-            only_completed_documents=only_completed_documents,
-            filters=filters,
-        )
+        if filters is not None and not filters.is_empty:
+            results = await self._chunk_repository.search_similar(
+                query_embedding,
+                top_k=top_k,
+                document_ids=document_ids,
+                only_completed_documents=only_completed_documents,
+                filters=filters,
+            )
+        else:
+            results = await self._chunk_repository.search_similar(
+                query_embedding,
+                top_k=top_k,
+                document_ids=document_ids,
+                only_completed_documents=only_completed_documents,
+            )
 
         return [
             VectorSearchHit(

@@ -17,27 +17,57 @@ class DocumentRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
-    async def get_by_id(self, document_id: UUID) -> Document | None:
-        """Fetch a single document by UUID."""
+    async def get_by_id(
+        self,
+        document_id: UUID,
+        *,
+        owner_id: str | None = None,
+    ) -> Document | None:
+        """Fetch a single document by UUID, optionally scoped to owner_id."""
         stmt = select(Document).where(Document.id == document_id)
+        if owner_id is not None:
+            stmt = stmt.where(Document.owner_id == owner_id)
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
 
-    async def get_by_ids(self, document_ids: Sequence[UUID]) -> list[Document]:
-        """Fetch documents matching any UUID in document_ids."""
+    async def get_by_ids(
+        self,
+        document_ids: Sequence[UUID],
+        *,
+        owner_id: str | None = None,
+    ) -> list[Document]:
+        """Fetch documents matching any UUID in document_ids, optionally scoped to owner_id."""
         if not document_ids:
             return []
         stmt = select(Document).where(Document.id.in_(list(document_ids)))
+        if owner_id is not None:
+            stmt = stmt.where(Document.owner_id == owner_id)
         return list((await self._session.execute(stmt)).scalars().all())
 
-    async def count_by_status(self, status: DocumentStatus) -> int:
-        """Count documents currently in the given status."""
+    async def count_by_status(
+        self,
+        status: DocumentStatus,
+        *,
+        owner_id: str | None = None,
+    ) -> int:
+        """Count documents currently in the given status, optionally scoped to owner_id."""
         stmt = select(func.count(Document.id)).where(Document.status == status.value)
+        if owner_id is not None:
+            stmt = stmt.where(Document.owner_id == owner_id)
         return int((await self._session.execute(stmt)).scalar_one())
 
-    async def get_by_checksum(self, checksum: str) -> Document | None:
-        """Fetch a document matching a SHA-256 checksum."""
+    async def get_by_checksum(
+        self,
+        checksum: str,
+        *,
+        owner_id: str | None = None,
+    ) -> Document | None:
+        """Fetch a document matching a SHA-256 checksum within the owner scope."""
         stmt = select(Document).where(Document.checksum == checksum)
+        if owner_id is not None:
+            stmt = stmt.where(Document.owner_id == owner_id)
+        else:
+            stmt = stmt.where(Document.owner_id.is_(None))
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
 
@@ -45,6 +75,7 @@ class DocumentRepository:
         self,
         *,
         status: DocumentStatus | None = None,
+        owner_id: str | None = None,
         limit: int = 50,
         offset: int = 0,
     ) -> tuple[list[Document], int]:
@@ -52,6 +83,8 @@ class DocumentRepository:
         filters = []
         if status is not None:
             filters.append(Document.status == status.value)
+        if owner_id is not None:
+            filters.append(Document.owner_id == owner_id)
 
         count_stmt = select(func.count(Document.id)).where(*filters)
         total = int((await self._session.execute(count_stmt)).scalar_one())

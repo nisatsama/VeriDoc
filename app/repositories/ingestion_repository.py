@@ -43,6 +43,7 @@ class ClaimResult:
     status: ClaimStatus
     storage_path: str | None = None
     attempts: int = 0
+    owner_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,11 +109,13 @@ class IngestionJobRepository:
             doc.status = DocumentStatus.PROCESSING.value
             storage_path = doc.storage_path
             attempts = job.attempts
+            owner_id = doc.owner_id
 
         return ClaimResult(
             status=ClaimStatus.CLAIMED,
             storage_path=storage_path,
             attempts=attempts,
+            owner_id=owner_id,
         )
 
     async def complete_job(

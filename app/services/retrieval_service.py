@@ -69,13 +69,13 @@ class RetrievalResult:
     cache_hit: bool = False
 
 
-def _supports_filters_kwarg(searcher: object) -> bool:
-    """Avoid passing `filters=` to legacy stub searchers that do not declare it."""
+def _supports_kwarg(searcher: object, kwarg_name: str) -> bool:
+    """Avoid passing optional kwargs to legacy stub searchers that do not declare them."""
     try:
         sig = inspect.signature(searcher.search)  # type: ignore[attr-defined]
     except (AttributeError, TypeError, ValueError):
         return False
-    return "filters" in sig.parameters or any(
+    return kwarg_name in sig.parameters or any(
         p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
     )
 
@@ -110,6 +110,7 @@ class RetrievalService:
         use_reranker: bool = False,
         mode: RetrievalMode | None = None,
         filters: RetrievalFilters | None = None,
+        owner_id: str | None = None,
     ) -> RetrievalResult:
         """Validate query/scope and execute lexical, vector, hybrid, or reranked retrieval."""
         total_started = time.perf_counter()
@@ -142,8 +143,9 @@ class RetrievalService:
                 code=ErrorCode.RERANKER_DISABLED,
             )
 
-        scoped_ids = await self._validate_document_scope(document_ids)
+        scoped_ids = await self._validate_document_scope(document_ids, owner_id=owner_id)
         active_filters = filters if (filters is not None and not filters.is_empty) else None
+        cache_namespace = owner_id or "global"
 
         cache_key: str | None = None
         if self._cache is not None:
@@ -156,6 +158,7 @@ class RetrievalService:
                 rrf_k=self._settings.retrieval_rrf_k,
                 want_rerank=want_rerank,
                 filters=active_filters,
+                namespace=cache_namespace,
             )
             cached = await self._cache.get(cache_key)
             if cached is not None:
@@ -183,21 +186,19 @@ class RetrievalService:
             RetrievalMode.HYBRID_RERANK,
         ):
             t0 = time.perf_counter()
-            if active_filters is not None and _supports_filters_kwarg(self._lexical_searcher):
-                lexical_hits = await self._lexical_searcher.search(
-                    cleaned_query,
-                    top_k=resolved_candidate_k,
-                    document_ids=scoped_ids,
-                    only_completed_documents=True,
-                    filters=active_filters,
-                )
-            else:
-                lexical_hits = await self._lexical_searcher.search(
-                    cleaned_query,
-                    top_k=resolved_candidate_k,
-                    document_ids=scoped_ids,
-                    only_completed_documents=True,
-                )
+            lexical_kwargs: dict[str, object] = {
+                "top_k": resolved_candidate_k,
+                "document_ids": scoped_ids,
+                "only_completed_documents": True,
+            }
+            if active_filters is not None and _supports_kwarg(self._lexical_searcher, "filters"):
+                lexical_kwargs["filters"] = active_filters
+            if owner_id is not None and _supports_kwarg(self._lexical_searcher, "owner_id"):
+                lexical_kwargs["owner_id"] = owner_id
+            lexical_hits = await self._lexical_searcher.search(
+                cleaned_query,
+                **lexical_kwargs,  # type: ignore[arg-type]
+            )
             lexical_ms = (time.perf_counter() - t0) * 1000.0
 
         if resolved_mode in (
@@ -206,21 +207,19 @@ class RetrievalService:
             RetrievalMode.HYBRID_RERANK,
         ):
             t0 = time.perf_counter()
-            if active_filters is not None and _supports_filters_kwarg(self._vector_searcher):
-                vector_hits = await self._vector_searcher.search(
-                    cleaned_query,
-                    top_k=resolved_candidate_k,
-                    document_ids=scoped_ids,
-                    only_completed_documents=True,
-                    filters=active_filters,
-                )
-            else:
-                vector_hits = await self._vector_searcher.search(
-                    cleaned_query,
-                    top_k=resolved_candidate_k,
-                    document_ids=scoped_ids,
-                    only_completed_documents=True,
-                )
+            vector_kwargs: dict[str, object] = {
+                "top_k": resolved_candidate_k,
+                "document_ids": scoped_ids,
+                "only_completed_documents": True,
+            }
+            if active_filters is not None and _supports_kwarg(self._vector_searcher, "filters"):
+                vector_kwargs["filters"] = active_filters
+            if owner_id is not None and _supports_kwarg(self._vector_searcher, "owner_id"):
+                vector_kwargs["owner_id"] = owner_id
+            vector_hits = await self._vector_searcher.search(
+                cleaned_query,
+                **vector_kwargs,  # type: ignore[arg-type]
+            )
             vector_ms = (time.perf_counter() - t0) * 1000.0
 
         fusion_started = time.perf_counter()
@@ -274,11 +273,18 @@ class RetrievalService:
     async def _validate_document_scope(
         self,
         document_ids: Sequence[UUID] | None,
+        *,
+        owner_id: str | None = None,
     ) -> list[UUID] | None:
-        """Enforce ADR-011 document filter semantics before running retrieval."""
+        """Enforce ADR-011 document filter semantics and tenant ownership before retrieval."""
         if not document_ids:
-            completed_count = await self._document_repository.count_by_status(
-                DocumentStatus.COMPLETED
+            completed_count = (
+                await self._document_repository.count_by_status(
+                    DocumentStatus.COMPLETED,
+                    owner_id=owner_id,
+                )
+                if owner_id is not None
+                else await self._document_repository.count_by_status(DocumentStatus.COMPLETED)
             )
             if completed_count == 0:
                 raise BadRequestError(
@@ -288,7 +294,11 @@ class RetrievalService:
             return None
 
         unique_ids = list(dict.fromkeys(document_ids))
-        docs = await self._document_repository.get_by_ids(unique_ids)
+        docs = (
+            await self._document_repository.get_by_ids(unique_ids, owner_id=owner_id)
+            if owner_id is not None
+            else await self._document_repository.get_by_ids(unique_ids)
+        )
         docs_by_id = {doc.id: doc for doc in docs}
 
         missing = [str(doc_id) for doc_id in unique_ids if doc_id not in docs_by_id]

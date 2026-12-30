@@ -80,12 +80,16 @@ class GenerationService:
         *,
         request_id: str | None = None,
         query_log_id: uuid.UUID | None = None,
+        owner_id: str | None = None,
     ) -> ChatQueryResponse:
         """Retrieve evidence, budget context, generate, verify citations, abstain, and log."""
         started = time.perf_counter()
         resolved_request_id = (request_id or uuid.uuid4().hex)[:64]
 
-        raw_history = await self._load_conversation_history(request.conversation_id)
+        raw_history = await self._load_conversation_history(
+            request.conversation_id,
+            owner_id=owner_id,
+        )
         trimmed_history = trim_history_to_budget(
             raw_history,
             max_turns=self._settings.rag_max_history_turns,
@@ -109,6 +113,8 @@ class GenerationService:
             retrieve_kwargs["mode"] = request.retrieval_mode
         if not filters.is_empty and _accepts_kwarg(self._retrieval_service.retrieve, "filters"):
             retrieve_kwargs["filters"] = filters
+        if owner_id is not None and _accepts_kwarg(self._retrieval_service.retrieve, "owner_id"):
+            retrieve_kwargs["owner_id"] = owner_id
 
         retrieval_result = await self._retrieval_service.retrieve(
             request.question,
@@ -154,6 +160,7 @@ class GenerationService:
             query_log = await self._persist_query_log(
                 query_log_id=query_log_id,
                 request_id=resolved_request_id,
+                owner_id=owner_id,
                 conversation_id=request.conversation_id,
                 question=request.question,
                 document_ids=scoped_doc_ids,
@@ -226,6 +233,7 @@ class GenerationService:
             await self._record_failed_query_log_safely(
                 query_log_id=query_log_id,
                 request_id=resolved_request_id,
+                owner_id=owner_id,
                 conversation_id=request.conversation_id,
                 question=request.question,
                 document_ids=scoped_doc_ids,
@@ -285,6 +293,7 @@ class GenerationService:
         query_log = await self._persist_query_log(
             query_log_id=query_log_id,
             request_id=resolved_request_id,
+            owner_id=owner_id,
             conversation_id=request.conversation_id,
             question=request.question,
             document_ids=scoped_doc_ids,
@@ -353,6 +362,8 @@ class GenerationService:
     async def _load_conversation_history(
         self,
         conversation_id: str | None,
+        *,
+        owner_id: str | None = None,
     ) -> list[tuple[str, str]]:
         """Load bounded prior Q&A turns safely when conversation_id is supplied."""
         if not conversation_id or self._settings.rag_max_history_turns <= 0:
@@ -360,7 +371,14 @@ class GenerationService:
         loader = getattr(self._query_repository, "list_by_conversation", None)
         if not callable(loader):
             return []
-        rows = await loader(conversation_id, limit=self._settings.rag_max_history_turns)
+        if owner_id is not None and _accepts_kwarg(loader, "owner_id"):
+            rows = await loader(
+                conversation_id,
+                owner_id=owner_id,
+                limit=self._settings.rag_max_history_turns,
+            )
+        else:
+            rows = await loader(conversation_id, limit=self._settings.rag_max_history_turns)
         return [(row.question, row.answer) for row in rows if row.question and row.answer]
 
     async def _persist_query_log(
@@ -368,6 +386,7 @@ class GenerationService:
         *,
         query_log_id: uuid.UUID | None = None,
         request_id: str,
+        owner_id: str | None = None,
         conversation_id: str | None = None,
         question: str,
         document_ids: list[str],
@@ -387,6 +406,7 @@ class GenerationService:
         record = QueryLog(
             id=query_log_id or uuid.uuid4(),
             request_id=request_id,
+            owner_id=owner_id,
             conversation_id=conversation_id,
             question=question,
             document_ids=document_ids,
@@ -422,6 +442,7 @@ class GenerationService:
         *,
         query_log_id: uuid.UUID | None = None,
         request_id: str,
+        owner_id: str | None = None,
         conversation_id: str | None = None,
         question: str,
         document_ids: list[str],
@@ -448,6 +469,7 @@ class GenerationService:
             await self._persist_query_log(
                 query_log_id=query_log_id,
                 request_id=request_id,
+                owner_id=owner_id,
                 conversation_id=conversation_id,
                 question=question,
                 document_ids=document_ids,

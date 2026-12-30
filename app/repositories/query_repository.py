@@ -39,18 +39,17 @@ class QueryRepository:
         self,
         conversation_id: str,
         *,
+        owner_id: str | None = None,
         limit: int = 6,
     ) -> list[QueryLog]:
         """Return recent non-failed turns for a conversation ordered oldest first."""
-        stmt = (
-            select(QueryLog)
-            .where(
-                QueryLog.conversation_id == conversation_id,
-                QueryLog.status != QueryLogStatus.FAILED.value,
-            )
-            .order_by(QueryLog.created_at.desc(), QueryLog.id.desc())
-            .limit(limit)
+        stmt = select(QueryLog).where(
+            QueryLog.conversation_id == conversation_id,
+            QueryLog.status != QueryLogStatus.FAILED.value,
         )
+        if owner_id is not None:
+            stmt = stmt.where(QueryLog.owner_id == owner_id)
+        stmt = stmt.order_by(QueryLog.created_at.desc(), QueryLog.id.desc()).limit(limit)
         rows = list((await self._session.execute(stmt)).scalars().all())
         rows.reverse()
         return rows
@@ -59,6 +58,7 @@ class QueryRepository:
         self,
         *,
         conversation_id: str | None = None,
+        owner_id: str | None = None,
         limit: int = 20,
         offset: int = 0,
     ) -> tuple[list[QueryLog], int]:
@@ -66,6 +66,8 @@ class QueryRepository:
         filters = []
         if conversation_id is not None:
             filters.append(QueryLog.conversation_id == conversation_id)
+        if owner_id is not None:
+            filters.append(QueryLog.owner_id == owner_id)
 
         count_stmt = select(func.count(QueryLog.id)).where(*filters)
         total = int((await self._session.scalar(count_stmt)) or 0)

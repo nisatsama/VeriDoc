@@ -14,7 +14,6 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.cache import CacheBackendProtocol
 from app.core.config import Settings
-from app.core.storage import LocalStorageBackend, StorageBackendProtocol
 from app.core.constants import ErrorCode
 from app.core.exceptions import (
     BadRequestError,
@@ -28,6 +27,7 @@ from app.core.exceptions import (
     PDFParsingError,
 )
 from app.core.security import resolve_safe_storage_path
+from app.core.storage import LocalStorageBackend, StorageBackendProtocol
 from app.ingestion.pipeline import IngestionPipeline
 from app.repositories.ingestion_repository import (
     ClaimStatus,
@@ -113,9 +113,7 @@ class IngestionService:
         self._pipeline = pipeline
         self._settings = settings
         self._cache = cache
-        self._storage: StorageBackendProtocol = storage or LocalStorageBackend(
-            settings.storage_dir
-        )
+        self._storage: StorageBackendProtocol = storage or LocalStorageBackend(settings.storage_dir)
 
     async def process_job(
         self,

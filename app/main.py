@@ -72,9 +72,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await dispatcher.start()
         app.state.in_process_dispatcher = dispatcher
         try:
-            stale_requeued, queued_resumed, stale_failed = (
-                await ingestion_service.recover_pending_jobs(queue=dispatcher)
-            )
+            (
+                stale_requeued,
+                queued_resumed,
+                stale_failed,
+            ) = await ingestion_service.recover_pending_jobs(queue=dispatcher)
             logger.info(
                 "In-process ingestion startup recovery complete",
                 extra={

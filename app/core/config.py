@@ -254,9 +254,7 @@ class Settings(BaseSettings):
             return data
         raw_db = data.get("database_url") or data.get("DATABASE_URL")
         if raw_db is not None and not data.get("database_ssl_required"):
-            raw_str = (
-                raw_db.get_secret_value() if isinstance(raw_db, SecretStr) else str(raw_db)
-            )
+            raw_str = raw_db.get_secret_value() if isinstance(raw_db, SecretStr) else str(raw_db)
             try:
                 _cleaned, ssl_needed = normalize_postgres_url_for_asyncpg(raw_str)
             except ValueError:

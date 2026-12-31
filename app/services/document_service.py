@@ -13,7 +13,6 @@ from sqlalchemy.exc import IntegrityError
 
 from app.core.cache import CacheBackendProtocol
 from app.core.config import Settings
-from app.core.storage import LocalStorageBackend, StorageBackendProtocol
 from app.core.constants import (
     ALLOWED_DOCUMENT_CONTENT_TYPES,
     ALLOWED_DOCUMENT_EXTENSIONS,
@@ -34,7 +33,11 @@ from app.core.exceptions import (
     PayloadTooLargeError,
     ServiceUnavailableError,
 )
-from app.core.security import resolve_safe_storage_path, sanitize_filename
+from app.core.security import (
+    resolve_safe_storage_path as resolve_safe_storage_path,
+)
+from app.core.security import sanitize_filename
+from app.core.storage import LocalStorageBackend, StorageBackendProtocol
 from app.db.models.document import Document
 from app.db.models.ingestion_job import IngestionJob
 from app.repositories.document_repository import DocumentRepository
@@ -286,9 +289,7 @@ class DocumentService:
         self._settings = settings
         self._queue = queue
         self._cache = cache
-        self._storage: StorageBackendProtocol = storage or LocalStorageBackend(
-            settings.storage_dir
-        )
+        self._storage: StorageBackendProtocol = storage or LocalStorageBackend(settings.storage_dir)
 
     async def upload_document(
         self,

@@ -72,3 +72,40 @@ async def test_in_process_dispatcher_retries_retryable_failures() -> None:
         assert processor.calls == [(doc_id, job_id), (doc_id, job_id)]
     finally:
         await dispatcher.stop()
+
+
+@pytest.mark.unit
+async def test_in_process_dispatcher_suppresses_duplicates_during_retry_and_sweeps() -> None:
+    """Retry backoff suppresses duplicates and periodic recovery callback executes automatically."""
+    doc_id = uuid.uuid4()
+    job_id = uuid.uuid4()
+    processor = _StubProcessor(
+        {job_id: [ExecutionOutcome.RETRY_SCHEDULED, ExecutionOutcome.COMPLETED]}
+    )
+    sweep_count = 0
+
+    async def _recover() -> tuple[int, int, int]:
+        nonlocal sweep_count
+        sweep_count += 1
+        return (0, 0, 0)
+
+    dispatcher = InProcessIngestionDispatcher(
+        processor=processor,
+        concurrency=1,
+        retry_delay_seconds=0.15,
+        recovery_callback=_recover,
+        recovery_interval_seconds=0.12,
+    )
+    try:
+        await dispatcher.enqueue_document_ingestion(doc_id, job_id)
+        await asyncio.sleep(0.05)
+        # Enqueue again while sleeping inside retry backoff — must stay deduplicated.
+        await dispatcher.enqueue_document_ingestion(doc_id, job_id)
+        for _ in range(40):
+            if len(processor.calls) >= 2 and sweep_count >= 1:
+                break
+            await asyncio.sleep(0.05)
+        assert len(processor.calls) == 2
+        assert sweep_count >= 1
+    finally:
+        await dispatcher.stop()

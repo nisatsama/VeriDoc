@@ -109,3 +109,34 @@ def test_build_embedding_provider_selects_local_or_gemini(test_settings: Setting
     gemini_provider = build_embedding_provider(gemini_settings)
     assert isinstance(gemini_provider, GeminiEmbedder)
     assert gemini_settings.active_embedding_model_name == "gemini-embedding-001"
+
+
+@pytest.mark.unit
+def test_gemini_embedder_retries_transient_429_quota_errors() -> None:
+    """GeminiEmbedder retries 429/RESOURCE_EXHAUSTED errors cleanly up to max_retries."""
+    attempts = 0
+
+    class _FlakyModels:
+        def embed_content(self, *, model: str, contents: list[str], config: Any) -> Any:
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                raise RuntimeError("429 RESOURCE_EXHAUSTED: quota exceeded")
+            return SimpleNamespace(
+                embeddings=[SimpleNamespace(values=[1.0] + [0.0] * 383) for _ in contents]
+            )
+
+    class _FlakyClient:
+        def __init__(self) -> None:
+            self.models = _FlakyModels()
+
+    embedder = GeminiEmbedder(
+        api_key=SecretStr("fake-key"),
+        dimension=384,
+        max_retries=2,
+        retry_backoff_seconds=0.0,
+        client=_FlakyClient(),
+    )
+    vec = embedder.embed_query("retry test")
+    assert len(vec) == 384
+    assert attempts == 2

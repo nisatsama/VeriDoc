@@ -285,6 +285,8 @@ class GeminiEmbedder:
         dimension: int = 384,
         batch_size: int = 32,
         normalize: bool = True,
+        max_retries: int = 2,
+        retry_backoff_seconds: float = 1.0,
         client: Any | None = None,
     ) -> None:
         if dimension <= 0:
@@ -300,7 +302,17 @@ class GeminiEmbedder:
         self._dimension = dimension
         self._batch_size = batch_size
         self._normalize = normalize
+        self._max_retries = max(0, int(max_retries))
+        self._retry_backoff_seconds = max(0.0, float(retry_backoff_seconds))
         self._client = client
+
+    @staticmethod
+    def _is_retryable_error(exc: Exception) -> bool:
+        code = getattr(exc, "code", None) or getattr(exc, "status_code", None)
+        if code in {429, 500, 502, 503, 504}:
+            return True
+        msg = str(exc).upper()
+        return any(tok in msg for tok in ("RESOURCE_EXHAUSTED", "429", "UNAVAILABLE", "TIMEOUT"))
 
     @classmethod
     def from_settings(cls, settings: Settings) -> "GeminiEmbedder":
@@ -356,25 +368,40 @@ class GeminiEmbedder:
         return self._embed_batch([stripped], task_type="RETRIEVAL_QUERY")[0]
 
     def _embed_batch(self, inputs: list[str], *, task_type: str) -> list[list[float]]:
+        import time
+
         from google.genai import types
 
         client = self._get_client()
-        try:
-            response = client.models.embed_content(
-                model=self._model_name,
-                contents=inputs,
-                config=types.EmbedContentConfig(
-                    task_type=task_type,
-                    output_dimensionality=self._dimension,
-                ),
-            )
-        except EmbeddingError:
-            raise
-        except Exception as exc:
+        response: Any = None
+        last_exc: Exception | None = None
+        for attempt in range(self._max_retries + 1):
+            try:
+                response = client.models.embed_content(
+                    model=self._model_name,
+                    contents=inputs,
+                    config=types.EmbedContentConfig(
+                        task_type=task_type,
+                        output_dimensionality=self._dimension,
+                    ),
+                )
+                last_exc = None
+                break
+            except EmbeddingError:
+                raise
+            except Exception as exc:
+                last_exc = exc
+                if attempt < self._max_retries and self._is_retryable_error(exc):
+                    if self._retry_backoff_seconds > 0:
+                        time.sleep(self._retry_backoff_seconds * (2**attempt))
+                    continue
+                break
+
+        if last_exc is not None:
             raise EmbeddingError(
                 "Gemini embedding request failed.",
-                details={"error_type": type(exc).__name__, "model": self._model_name},
-            ) from exc
+                details={"error_type": type(last_exc).__name__, "model": self._model_name},
+            ) from last_exc
 
         raw_embeddings = getattr(response, "embeddings", None)
         if not raw_embeddings or len(raw_embeddings) != len(inputs):

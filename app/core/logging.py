@@ -37,6 +37,7 @@ _REDACTION_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
 _SENSITIVE_KEY_SUBSTRINGS: tuple[str, ...] = (
     "api_key",
     "apikey",
+    "access_key",
     "password",
     "passwd",
     "secret",

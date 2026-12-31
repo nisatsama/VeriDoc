@@ -131,3 +131,20 @@ class DocumentRepository:
     async def rollback(self) -> None:
         """Roll back the active session transaction."""
         await self._session.rollback()
+
+    async def count_embedding_model_mismatches(
+        self,
+        *,
+        expected_provider: str,
+        expected_model: str,
+    ) -> int:
+        """Count COMPLETED documents whose recorded embedding provider/model differs."""
+        recorded_provider = Document.nlp_metadata["embedding_provider"].astext
+        recorded_model = Document.nlp_metadata["embedding_model"].astext
+        stmt = select(func.count(Document.id)).where(
+            Document.status == DocumentStatus.COMPLETED.value,
+            recorded_provider.is_not(None),
+            recorded_model.is_not(None),
+            (recorded_provider != expected_provider) | (recorded_model != expected_model),
+        )
+        return int((await self._session.execute(stmt)).scalar_one() or 0)

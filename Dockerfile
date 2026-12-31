@@ -18,7 +18,7 @@ COPY scripts ./scripts
 
 RUN pip install --upgrade pip \
     && pip install --index-url https://download.pytorch.org/whl/cpu torch==2.15.0 \
-    && pip install . \
+    && pip install ".[local-ml]" \
     && mkdir -p /app/storage /app/.cache/huggingface /app/data \
     && chown -R veridoc:veridoc /app/storage /app/.cache /app/data \
     && chmod +x /app/scripts/render_start.sh

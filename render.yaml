@@ -1,47 +1,23 @@
-# STRICT $0/MONTH Render Blueprint for VeriDoc (ALL `plan: free`, NO persistent disks)
+# STRICT $0/MONTH, NO-CREDIT-CARD Render Blueprint — Option 1
 #
-# CRITICAL ENGINEERING WARNING — READ BEFORE DEPLOYING:
-# Measured locally on Python 3.12 (Windows RSS; Linux is comparable):
-#   - Base + FastAPI/SQLAlchemy/asyncpg/Redis/ARQ: ~69 MB
-#   - + PyMuPDF/python-docx/langdetect:            ~97 MB
-#   - + torch (CPU):                               ~260 MB
-#   - + sentence-transformers:                     ~431 MB
-#   - + importing app.main (before BGE weights!):  ~558 MB  <-- EXCEEDS 512 MB FREE TIER!
+# Architecture:
+#   - Backend:   Render Free Web Service (512 MB RAM, slim Dockerfile.render, NO PyTorch)
+#   - Ingestion: INGESTION_EXECUTION_MODE=in_process (durable PostgreSQL-backed single worker)
+#   - Embeddings: EMBEDDING_PROVIDER=gemini (gemini-embedding-001, output_dimensionality=384)
+#   - Database:  Neon PostgreSQL 16 Free (external, pgvector + pg_trgm, no 30-day expiry)
+#   - Redis:     Upstash Redis Free (external, cache + rate limiting, no idle ARQ polling)
+#   - Storage:   Backblaze B2 Free (external, 10 GB S3-compatible, no credit card)
+#   - Frontend:  Streamlit Community Cloud (external, $0/mo, does not share Render 750 hrs)
 #
-# Therefore, deploying this unchanged PyTorch/BGE image on Render Free (512 MB RAM)
-# WILL hit Out-Of-Memory (OOM) kills once BGE weights and the ARQ worker start.
-# Additionally:
-#   - Free Postgres expires 30 days after creation (1 GB max, no backups).
-#   - Free Key Value is 25 MB RAM with NO persistence (restarts wipe queued jobs).
-#   - Free Web Services spin down after 15 min idle and wipe ephemeral local storage.
-#   - Two free Web Services share the workspace's 750 free instance hours/month.
-#
-# See docs/RENDER_FREE_TIER_ANALYSIS.md for the full measurement report and a viable
-# $0/month architecture (Neon + Upstash/HF Spaces or Gemini API embeddings + Streamlit Cloud).
+# Total Render resources: 1 free Web Service ($0.00/mo, zero disks, zero paid DB/KV).
 
 version: "1"
 
-databases:
-  - name: veridoc-db
-    databaseName: veridoc
-    user: veridoc
-    postgresMajorVersion: "16"
-    plan: free
-    region: oregon
-
 services:
-  - type: keyvalue
-    name: veridoc-redis
-    plan: free
-    region: oregon
-    maxmemoryPolicy: noeviction
-    ipAllowList: []
-
   - type: web
     name: veridoc-api
     runtime: docker
-    dockerfilePath: ./Dockerfile
-    dockerCommand: sh /app/scripts/render_start.sh
+    dockerfilePath: ./Dockerfile.render
     plan: free
     region: oregon
     healthCheckPath: /health/ready
@@ -59,32 +35,41 @@ services:
       - key: LOG_FORMAT
         value: json
       - key: DATABASE_URL
-        fromDatabase:
-          name: veridoc-db
-          property: connectionString
+        sync: false
+      - key: DATABASE_DIRECT_URL
+        sync: false
+      - key: DATABASE_SSL_REQUIRED
+        value: "true"
       - key: REDIS_URL
-        fromService:
-          type: keyvalue
-          name: veridoc-redis
-          property: connectionString
-      # Ephemeral storage (Render Free does not allow persistent disks).
-      # Uploaded documents and cached HF weights are lost on spin-down/restart.
-      - key: STORAGE_DIR
-        value: /tmp/veridoc_storage
-      - key: HF_HOME
-        value: /tmp/veridoc_hf_cache
+        sync: false
+      - key: INGESTION_EXECUTION_MODE
+        value: in_process
+      - key: INGESTION_IN_PROCESS_CONCURRENCY
+        value: "1"
+      - key: STORAGE_BACKEND
+        value: s3
+      - key: S3_ENDPOINT_URL
+        sync: false
+      - key: S3_BUCKET_NAME
+        sync: false
+      - key: S3_ACCESS_KEY_ID
+        sync: false
+      - key: S3_SECRET_ACCESS_KEY
+        sync: false
+      - key: S3_REGION
+        value: auto
       - key: MAX_UPLOAD_SIZE_MB
         value: "20"
-      - key: EMBEDDING_MODEL_NAME
-        value: BAAI/bge-small-en-v1.5
+      - key: EMBEDDING_PROVIDER
+        value: gemini
+      - key: GEMINI_EMBEDDING_MODEL
+        value: gemini-embedding-001
       - key: EMBEDDING_DIMENSION
         value: "384"
       - key: EMBEDDING_BATCH_SIZE
         value: "32"
       - key: EMBEDDING_NORMALIZE
         value: "true"
-      - key: EMBEDDING_QUERY_INSTRUCTION
-        value: "Represent this sentence for searching relevant passages: "
       - key: CHUNK_SIZE_CHARS
         value: "1000"
       - key: CHUNK_OVERLAP_CHARS
@@ -119,39 +104,7 @@ services:
         value: "true"
       - key: METRICS_REQUIRE_AUTH
         value: "true"
-      # Set to JSON array with your deployed frontend URL, e.g.:
-      # ["https://veridoc-frontend.onrender.com"]
+      # Set to JSON array with your deployed Streamlit Community Cloud URL, e.g.:
+      # ["https://your-app.streamlit.app"]
       - key: CORS_ORIGINS
         sync: false
-
-  # Streamlit requires a live Python/WebSocket server and CANNOT run as a Render Static Site.
-  - type: web
-    name: veridoc-frontend
-    runtime: docker
-    dockerfilePath: ./frontend/Dockerfile
-    plan: free
-    region: oregon
-    healthCheckPath: /_stcore/health
-    envVars:
-      - key: APP_NAME
-        value: VeriDoc
-      # Set to deployed backend public URL, e.g.: https://veridoc-api.onrender.com
-      - key: BACKEND_BASE_URL
-        sync: false
-      - key: API_V1_PREFIX
-        value: /api/v1
-      # Must match a key configured in veridoc-api AUTH_API_KEYS
-      - key: VERIDOC_API_KEY
-        sync: false
-      - key: MAX_UPLOAD_SIZE_MB
-        value: "20"
-      - key: REQUEST_TIMEOUT_SECONDS
-        value: "35.0"
-      - key: UPLOAD_TIMEOUT_SECONDS
-        value: "60.0"
-      - key: STATUS_POLL_INTERVAL_SECONDS
-        value: "2.0"
-      - key: STATUS_POLL_MAX_CHECKS
-        value: "30"
-      - key: DEFAULT_TOP_K
-        value: "5"

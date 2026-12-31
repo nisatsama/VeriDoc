@@ -7,7 +7,7 @@ from uuid import UUID
 from app.core.config import Settings
 from app.ingestion.base import DocumentParserProtocol
 from app.ingestion.chunker import DocumentChunkData, StructureAwareChunker
-from app.ingestion.embeddings import EmbeddingProvider, SentenceTransformerEmbedder
+from app.ingestion.embeddings import EmbeddingProvider, build_embedding_provider
 from app.ingestion.models import DocumentMetadata, ParsedDocument
 from app.ingestion.registry import ParserRegistry, build_default_parser_registry
 from app.nlp.enrichment import NLPEnrichmentService
@@ -67,7 +67,7 @@ class IngestionPipeline:
                 chunk_size=settings.chunk_size_chars,
                 chunk_overlap=settings.chunk_overlap_chars,
             ),
-            embedder=SentenceTransformerEmbedder.from_settings(settings),
+            embedder=build_embedding_provider(settings),
             enrichment_service=enrichment_service,
         )
 

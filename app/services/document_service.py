@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import logging
+import tempfile
 import uuid
 from pathlib import Path
 from uuid import UUID
@@ -12,6 +13,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.core.cache import CacheBackendProtocol
 from app.core.config import Settings
+from app.core.storage import LocalStorageBackend, StorageBackendProtocol
 from app.core.constants import (
     ALLOWED_DOCUMENT_CONTENT_TYPES,
     ALLOWED_DOCUMENT_EXTENSIONS,
@@ -278,11 +280,15 @@ class DocumentService:
         settings: Settings,
         queue: IngestionQueueProtocol | None = None,
         cache: CacheBackendProtocol | None = None,
+        storage: StorageBackendProtocol | None = None,
     ) -> None:
         self._repository = repository
         self._settings = settings
         self._queue = queue
         self._cache = cache
+        self._storage: StorageBackendProtocol = storage or LocalStorageBackend(
+            settings.storage_dir
+        )
 
     async def upload_document(
         self,
@@ -290,112 +296,137 @@ class DocumentService:
         *,
         owner_id: str | None = None,
     ) -> DocumentUploadResponse:
-        """Validate, stream to disk, deduplicate, persist QUEUED rows, and enqueue ingestion."""
+        """Validate, stream to disk/storage, deduplicate, persist QUEUED rows, and enqueue."""
         safe_name_preview, ext, _fmt_preview, _mime_preview = _validate_document_metadata(upload)
         document_id = uuid.uuid4()
         job_id = uuid.uuid4()
         storage_key = f"{document_id}{ext}"
-        storage_root = self._settings.storage_dir
-        await asyncio.to_thread(storage_root.mkdir, parents=True, exist_ok=True)
-        target_path = resolve_safe_storage_path(storage_root, storage_key)
+        direct_local_path = self._storage.get_local_path_if_available(storage_key)
+        temp_dir: tempfile.TemporaryDirectory[str] | None = None
 
-        (
-            safe_name,
-            file_size,
-            checksum,
-            content_type,
-            source_format,
-        ) = await stream_and_validate_document_to_file(
-            upload,
-            target_path=target_path,
-            max_size_bytes=self._settings.max_upload_size_bytes,
-        )
-
-        if owner_id is not None:
-            existing = await self._repository.get_by_checksum(checksum, owner_id=owner_id)
+        if direct_local_path is not None:
+            await asyncio.to_thread(self._settings.storage_dir.mkdir, parents=True, exist_ok=True)
+            target_path = direct_local_path
         else:
-            existing = await self._repository.get_by_checksum(checksum)
-        if existing is not None:
-            await asyncio.to_thread(target_path.unlink, missing_ok=True)
-            raise ConflictError(
-                "A document with identical content already exists.",
-                code=ErrorCode.DUPLICATE_DOCUMENT,
-                details={"existing_document_id": str(existing.id)},
-            )
+            temp_dir = tempfile.TemporaryDirectory(prefix="veridoc_upload_")
+            target_path = Path(temp_dir.name) / storage_key
 
-        if self._queue is None:
-            await asyncio.to_thread(target_path.unlink, missing_ok=True)
-            raise ServiceUnavailableError(
-                "Ingestion queue is temporarily unavailable. Please retry upload.",
-                code=ErrorCode.QUEUE_UNAVAILABLE,
-            )
-
-        document = Document(
-            id=document_id,
-            owner_id=owner_id,
-            filename=safe_name or safe_name_preview,
-            checksum=checksum,
-            storage_path=storage_key,
-            file_size=file_size,
-            content_type=content_type,
-            source_format=source_format,
-            status=DocumentStatus.QUEUED.value,
-        )
-        job = IngestionJob(
-            id=job_id,
-            document_id=document_id,
-            status=IngestionJobStatus.QUEUED.value,
-            attempts=0,
-        )
-
+        uploaded_to_remote = False
         try:
-            saved_doc, saved_job = await self._repository.create_with_initial_job(document, job)
-        except IntegrityError as exc:
-            await self._repository.rollback()
-            await asyncio.to_thread(target_path.unlink, missing_ok=True)
-            conflict_doc = (
-                await self._repository.get_by_checksum(checksum, owner_id=owner_id)
-                if owner_id is not None
-                else await self._repository.get_by_checksum(checksum)
+            (
+                safe_name,
+                file_size,
+                checksum,
+                content_type,
+                source_format,
+            ) = await stream_and_validate_document_to_file(
+                upload,
+                target_path=target_path,
+                max_size_bytes=self._settings.max_upload_size_bytes,
             )
-            if conflict_doc is not None:
+
+            if owner_id is not None:
+                existing = await self._repository.get_by_checksum(checksum, owner_id=owner_id)
+            else:
+                existing = await self._repository.get_by_checksum(checksum)
+            if existing is not None:
+                await asyncio.to_thread(target_path.unlink, missing_ok=True)
                 raise ConflictError(
                     "A document with identical content already exists.",
                     code=ErrorCode.DUPLICATE_DOCUMENT,
-                    details={"existing_document_id": str(conflict_doc.id)},
-                ) from exc
-            raise
-        except Exception:
-            await self._repository.rollback()
-            await asyncio.to_thread(target_path.unlink, missing_ok=True)
-            raise
+                    details={"existing_document_id": str(existing.id)},
+                )
 
-        try:
-            await self._queue.enqueue_document_ingestion(saved_doc.id, saved_job.id)
-        except Exception as exc:
-            logger.error(
-                "Failed to enqueue document ingestion job; rolling back upload",
-                extra={
-                    "document_id": str(saved_doc.id),
-                    "job_id": str(saved_job.id),
-                    "error_type": type(exc).__name__,
-                },
+            if self._queue is None:
+                await asyncio.to_thread(target_path.unlink, missing_ok=True)
+                raise ServiceUnavailableError(
+                    "Ingestion queue is temporarily unavailable. Please retry upload.",
+                    code=ErrorCode.QUEUE_UNAVAILABLE,
+                )
+
+            if direct_local_path is None:
+                await self._storage.put_file(
+                    storage_key,
+                    target_path,
+                    content_type=content_type,
+                )
+                uploaded_to_remote = True
+
+            document = Document(
+                id=document_id,
+                owner_id=owner_id,
+                filename=safe_name or safe_name_preview,
+                checksum=checksum,
+                storage_path=storage_key,
+                file_size=file_size,
+                content_type=content_type,
+                source_format=source_format,
+                status=DocumentStatus.QUEUED.value,
             )
+            job = IngestionJob(
+                id=job_id,
+                document_id=document_id,
+                status=IngestionJobStatus.QUEUED.value,
+                attempts=0,
+            )
+
             try:
-                await self._repository.delete_document(saved_doc)
-            except Exception as cleanup_exc:
+                saved_doc, saved_job = await self._repository.create_with_initial_job(document, job)
+            except IntegrityError as exc:
+                await self._repository.rollback()
+                await asyncio.to_thread(target_path.unlink, missing_ok=True)
+                if uploaded_to_remote:
+                    await self._storage.delete_object(storage_key)
+                conflict_doc = (
+                    await self._repository.get_by_checksum(checksum, owner_id=owner_id)
+                    if owner_id is not None
+                    else await self._repository.get_by_checksum(checksum)
+                )
+                if conflict_doc is not None:
+                    raise ConflictError(
+                        "A document with identical content already exists.",
+                        code=ErrorCode.DUPLICATE_DOCUMENT,
+                        details={"existing_document_id": str(conflict_doc.id)},
+                    ) from exc
+                raise
+            except Exception:
+                await self._repository.rollback()
+                await asyncio.to_thread(target_path.unlink, missing_ok=True)
+                if uploaded_to_remote:
+                    await self._storage.delete_object(storage_key)
+                raise
+
+            try:
+                await self._queue.enqueue_document_ingestion(saved_doc.id, saved_job.id)
+            except Exception as exc:
                 logger.error(
-                    "Failed to roll back database records after enqueue failure",
+                    "Failed to enqueue document ingestion job; rolling back upload",
                     extra={
                         "document_id": str(saved_doc.id),
-                        "error_type": type(cleanup_exc).__name__,
+                        "job_id": str(saved_job.id),
+                        "error_type": type(exc).__name__,
                     },
                 )
-            await asyncio.to_thread(target_path.unlink, missing_ok=True)
-            raise ServiceUnavailableError(
-                "Ingestion queue is temporarily unavailable. Please retry upload.",
-                code=ErrorCode.QUEUE_UNAVAILABLE,
-            ) from exc
+                try:
+                    await self._repository.delete_document(saved_doc)
+                except Exception as cleanup_exc:
+                    logger.error(
+                        "Failed to roll back database records after enqueue failure",
+                        extra={
+                            "document_id": str(saved_doc.id),
+                            "error_type": type(cleanup_exc).__name__,
+                        },
+                    )
+                await asyncio.to_thread(target_path.unlink, missing_ok=True)
+                if uploaded_to_remote:
+                    await self._storage.delete_object(storage_key)
+                raise ServiceUnavailableError(
+                    "Ingestion queue is temporarily unavailable. Please retry upload.",
+                    code=ErrorCode.QUEUE_UNAVAILABLE,
+                ) from exc
+        finally:
+            if temp_dir is not None:
+                temp_dir.cleanup()
 
         logger.info(
             "Document uploaded and enqueued",
@@ -523,18 +554,15 @@ class DocumentService:
             await self._cache.bump_version(namespace=cache_ns)
 
         try:
-            target_path = resolve_safe_storage_path(self._settings.storage_dir, storage_key)
-            existed = await asyncio.to_thread(target_path.exists)
-            if existed:
-                await asyncio.to_thread(target_path.unlink)
-            else:
+            existed = await self._storage.delete_object(storage_key)
+            if not existed:
                 logger.warning(
-                    "Stored PDF already missing during deletion",
+                    "Stored document already missing during deletion",
                     extra={"document_id": str(document_id), "storage_key": storage_key},
                 )
         except OSError as exc:
             logger.error(
-                "Failed to delete stored PDF after database deletion",
+                "Failed to delete stored document after database deletion",
                 extra={
                     "document_id": str(document_id),
                     "storage_key": storage_key,

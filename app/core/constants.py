@@ -84,6 +84,27 @@ class LLMProviderName(StrEnum):
     MOCK = "mock"
 
 
+class EmbeddingProviderName(StrEnum):
+    """Supported embedding provider backends."""
+
+    LOCAL = "local"
+    GEMINI = "gemini"
+
+
+class StorageBackendName(StrEnum):
+    """Supported raw document storage backends."""
+
+    LOCAL = "local"
+    S3 = "s3"
+
+
+class IngestionExecutionMode(StrEnum):
+    """Supported background ingestion execution modes."""
+
+    ARQ = "arq"
+    IN_PROCESS = "in_process"
+
+
 class AnswerStatus(StrEnum):
     """Structured generation status returned by the LLM."""
 

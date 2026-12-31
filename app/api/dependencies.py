@@ -11,13 +11,15 @@ from app.core.audit import emit_audit_event
 from app.core.auth import AuthenticatedPrincipal, authenticate_request
 from app.core.cache import CacheBackendProtocol, RedisCacheBackend
 from app.core.config import Settings, get_settings
+from app.core.constants import IngestionExecutionMode
 from app.core.exceptions import RateLimitExceededError, UnauthorizedError
 from app.core.rate_limit import RateLimiterProtocol, RedisRateLimiter
+from app.core.storage import StorageBackendProtocol, build_storage_backend
 from app.db.session import check_database_health
 from app.ingestion.embeddings import (
     CachedQueryEmbedder,
     EmbeddingProvider,
-    SentenceTransformerEmbedder,
+    build_embedding_provider,
 )
 from app.llm.provider import LLMProvider, build_llm_provider
 from app.repositories.chunk_repository import ChunkRepository
@@ -78,10 +80,32 @@ async def get_redis_health_status(
     )
 
 
+def get_storage_backend(
+    request: Request,
+    settings: Annotated[Settings, Depends(get_app_settings)],
+) -> StorageBackendProtocol:
+    """Return lazily cached application-scoped StorageBackendProtocol (local or S3/B2)."""
+    cached: StorageBackendProtocol | None = getattr(request.app.state, "storage_backend", None)
+    if cached is not None:
+        return cached
+    storage = build_storage_backend(settings)
+    request.app.state.storage_backend = storage
+    return storage
+
+
 def get_ingestion_queue(
+    request: Request,
+    settings: Annotated[Settings, Depends(get_app_settings)],
     redis_pool: Annotated[ArqRedis | None, Depends(get_redis_pool)],
 ) -> IngestionQueueProtocol | None:
-    """Provide an ArqIngestionQueue when Redis is connected."""
+    """Provide InProcessIngestionDispatcher (in_process mode) or ArqIngestionQueue (arq mode)."""
+    if settings.ingestion_execution_mode == IngestionExecutionMode.IN_PROCESS:
+        dispatcher: IngestionQueueProtocol | None = getattr(
+            request.app.state,
+            "in_process_dispatcher",
+            None,
+        )
+        return dispatcher
     if redis_pool is None:
         return None
     return ArqIngestionQueue(redis_pool)
@@ -102,10 +126,17 @@ def get_document_service(
     settings: Annotated[Settings, Depends(get_app_settings)],
     queue: Annotated[IngestionQueueProtocol | None, Depends(get_ingestion_queue)],
     cache: Annotated[CacheBackendProtocol | None, Depends(get_cache_backend)],
+    storage: Annotated[StorageBackendProtocol, Depends(get_storage_backend)],
 ) -> DocumentService:
-    """Construct a request-scoped DocumentService with repository, settings, queue, and cache."""
+    """Construct a request-scoped DocumentService with repo, settings, queue, cache, storage."""
     repository = DocumentRepository(session=session)
-    return DocumentService(repository=repository, settings=settings, queue=queue, cache=cache)
+    return DocumentService(
+        repository=repository,
+        settings=settings,
+        queue=queue,
+        cache=cache,
+        storage=storage,
+    )
 
 
 def get_embedder(
@@ -116,7 +147,7 @@ def get_embedder(
     cached: EmbeddingProvider | None = getattr(request.app.state, "embedder", None)
     if cached is not None:
         return cached
-    base_embedder = SentenceTransformerEmbedder.from_settings(settings)
+    base_embedder = build_embedding_provider(settings)
     embedder: EmbeddingProvider = (
         CachedQueryEmbedder(
             base_embedder,

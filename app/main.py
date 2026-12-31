@@ -10,7 +10,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from app import __version__
 from app.api.v1.health import router as health_router
 from app.api.v1.router import api_router
+from app.core.cache import RedisCacheBackend
 from app.core.config import Settings, get_settings
+from app.core.constants import IngestionExecutionMode
 from app.core.exceptions import register_exception_handlers
 from app.core.logging import configure_logging
 from app.core.middleware import (
@@ -18,7 +20,11 @@ from app.core.middleware import (
     RequestMetricsMiddleware,
     SecurityHeadersMiddleware,
 )
+from app.core.storage import build_storage_backend
 from app.db.session import create_async_engine_from_settings, create_session_factory
+from app.ingestion.pipeline import IngestionPipeline
+from app.services.ingestion_service import IngestionService
+from app.workers.in_process import InProcessIngestionDispatcher
 from app.workers.queue import create_redis_pool
 
 logger = logging.getLogger(__name__)
@@ -41,17 +47,68 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             extra={"error_type": type(exc).__name__},
         )
     app.state.redis_pool = redis_pool
+    app.state.storage_backend = build_storage_backend(settings)
+
+    dispatcher: InProcessIngestionDispatcher | None = None
+    if settings.ingestion_execution_mode == IngestionExecutionMode.IN_PROCESS:
+        pipeline = IngestionPipeline.from_settings(settings)
+        cache_backend = (
+            RedisCacheBackend(redis_pool)
+            if settings.cache_enabled and redis_pool is not None
+            else None
+        )
+        ingestion_service = IngestionService(
+            session_factory=app.state.db_session_factory,
+            pipeline=pipeline,
+            settings=settings,
+            cache=cache_backend,
+            storage=app.state.storage_backend,
+        )
+        dispatcher = InProcessIngestionDispatcher(
+            processor=ingestion_service,
+            concurrency=settings.ingestion_in_process_concurrency,
+            retry_delay_seconds=float(settings.ingestion_retry_delay_seconds),
+        )
+        await dispatcher.start()
+        app.state.in_process_dispatcher = dispatcher
+        try:
+            (
+                stale_requeued,
+                queued_resumed,
+                stale_failed,
+            ) = await ingestion_service.recover_pending_jobs(queue=dispatcher)
+            logger.info(
+                "In-process ingestion startup recovery complete",
+                extra={
+                    "stale_requeued": stale_requeued,
+                    "queued_resumed": queued_resumed,
+                    "stale_failed": stale_failed,
+                },
+            )
+        except Exception as exc:
+            logger.warning(
+                "In-process startup recovery skipped due to startup error",
+                extra={"error_type": type(exc).__name__},
+            )
 
     for warning_msg in settings.security_posture_warnings():
         logger.warning("Security posture warning: %s", warning_msg)
 
     logger.info(
         "Application startup complete",
-        extra={"app_name": settings.app_name, "environment": settings.app_env.value},
+        extra={
+            "app_name": settings.app_name,
+            "environment": settings.app_env.value,
+            "ingestion_mode": settings.ingestion_execution_mode.value,
+            "embedding_provider": settings.embedding_provider.value,
+            "storage_backend": settings.storage_backend.value,
+        },
     )
     try:
         yield
     finally:
+        if dispatcher is not None:
+            await dispatcher.stop()
         llm_provider = getattr(app.state, "llm_provider", None)
         if llm_provider is not None:
             aclose = getattr(llm_provider, "aclose", None)

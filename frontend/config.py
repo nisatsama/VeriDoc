@@ -61,5 +61,23 @@ class FrontendSettings(BaseSettings):
 
 @lru_cache(maxsize=1)
 def get_frontend_settings() -> FrontendSettings:
-    """Return cached frontend settings loaded from environment."""
-    return FrontendSettings()
+    """Return cached frontend settings from env vars, falling back to Streamlit st.secrets."""
+    import os
+
+    overrides: dict[str, str] = {}
+    try:
+        import streamlit as st
+
+        secrets_obj = getattr(st, "secrets", None)
+        if secrets_obj is not None:
+            for field_name in FrontendSettings.model_fields:
+                env_key = field_name.upper()
+                if env_key in os.environ:
+                    continue
+                if env_key in secrets_obj:
+                    overrides[field_name] = str(secrets_obj[env_key])
+    except Exception:
+        # Local CLI/unit-test environments may not have a Streamlit secrets.toml.
+        pass
+
+    return FrontendSettings(**overrides)  # type: ignore[arg-type]

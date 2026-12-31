@@ -131,6 +131,8 @@ class IngestionJobRepository:
         enrichment: NLPEnrichmentResult | None = None,
         section_count: int = 0,
         table_count: int = 0,
+        embedding_provider: str | None = None,
+        embedding_model: str | None = None,
     ) -> bool:
         """Atomically replace chunks and transition document and job to COMPLETED."""
         if len(chunks) != len(embeddings):
@@ -204,6 +206,13 @@ class IngestionJobRepository:
                     "methods": dict(enrichment.methods),
                     "warnings": list(enrichment.warnings),
                 }
+            if embedding_provider is not None or embedding_model is not None:
+                merged_meta = dict(doc.nlp_metadata or {})
+                if embedding_provider is not None:
+                    merged_meta["embedding_provider"] = embedding_provider
+                if embedding_model is not None:
+                    merged_meta["embedding_model"] = embedding_model
+                doc.nlp_metadata = merged_meta
 
             job.status = IngestionJobStatus.COMPLETED.value
             job.completed_at = now
@@ -309,3 +318,14 @@ class IngestionJobRepository:
                     failed_count += 1
 
         return requeued, failed_count
+
+    async def list_queued_jobs(self, *, limit: int = 100) -> list[StaleJobTarget]:
+        """Return QUEUED jobs ordered oldest first for durable startup recovery."""
+        stmt = (
+            select(IngestionJob.document_id, IngestionJob.id)
+            .where(IngestionJob.status == IngestionJobStatus.QUEUED.value)
+            .order_by(IngestionJob.created_at.asc(), IngestionJob.id.asc())
+            .limit(limit)
+        )
+        rows = (await self._session.execute(stmt)).all()
+        return [StaleJobTarget(document_id=row[0], job_id=row[1]) for row in rows]

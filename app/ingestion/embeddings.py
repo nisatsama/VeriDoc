@@ -1,12 +1,13 @@
-"""Embedding generation interface and Sentence Transformers implementation."""
+"""Embedding generation interface, local Sentence Transformers, and Gemini API embedders."""
 
 import math
 from collections.abc import Callable, Sequence
 from typing import Any, Protocol, runtime_checkable
 
-import numpy as np
+from pydantic import SecretStr
 
 from app.core.config import Settings
+from app.core.constants import EmbeddingProviderName
 from app.core.exceptions import EmbeddingError
 
 
@@ -175,6 +176,8 @@ class SentenceTransformerEmbedder:
                 details={"error_type": type(exc).__name__},
             ) from exc
 
+        import numpy as np
+
         array = np.asarray(raw, dtype=np.float64)
         if array.ndim == 1 and len(inputs) == 1:
             array = array.reshape(1, -1)
@@ -269,3 +272,137 @@ class CachedQueryEmbedder:
         self._cache.clear()
         self.cache_hits = 0
         self.cache_misses = 0
+
+
+class GeminiEmbedder:
+    """Generate fixed-dimension (default 384) embeddings via Google Gemini Embedding API."""
+
+    def __init__(
+        self,
+        *,
+        api_key: SecretStr | None,
+        model_name: str = "gemini-embedding-001",
+        dimension: int = 384,
+        batch_size: int = 32,
+        normalize: bool = True,
+        client: Any | None = None,
+    ) -> None:
+        if dimension <= 0:
+            raise ValueError("dimension must be positive")
+        if batch_size <= 0:
+            raise ValueError("batch_size must be positive")
+        if client is None and (api_key is None or not api_key.get_secret_value().strip()):
+            raise EmbeddingError(
+                "GEMINI_API_KEY is required when EMBEDDING_PROVIDER=gemini.",
+            )
+        self._api_key = api_key
+        self._model_name = model_name
+        self._dimension = dimension
+        self._batch_size = batch_size
+        self._normalize = normalize
+        self._client = client
+
+    @classmethod
+    def from_settings(cls, settings: Settings) -> "GeminiEmbedder":
+        """Build a GeminiEmbedder configured from application Settings."""
+        return cls(
+            api_key=settings.gemini_api_key,
+            model_name=settings.gemini_embedding_model,
+            dimension=settings.embedding_dimension,
+            batch_size=settings.embedding_batch_size,
+            normalize=settings.embedding_normalize,
+        )
+
+    @property
+    def model_name(self) -> str:
+        """Return configured Gemini embedding model name."""
+        return self._model_name
+
+    @property
+    def dimension(self) -> int:
+        """Return configured vector dimensionality (384 matches pgvector schema)."""
+        return self._dimension
+
+    def _get_client(self) -> Any:
+        if self._client is None:
+            from google import genai
+
+            assert self._api_key is not None
+            self._client = genai.Client(api_key=self._api_key.get_secret_value())
+        return self._client
+
+    def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
+        """Embed document passages using RETRIEVAL_DOCUMENT task type in bounded batches."""
+        if not texts:
+            return []
+        prepared: list[str] = []
+        for idx, text in enumerate(texts):
+            stripped = text.strip()
+            if not stripped:
+                raise ValueError(f"Document text at index {idx} must not be empty.")
+            prepared.append(stripped)
+
+        results: list[list[float]] = []
+        for start in range(0, len(prepared), self._batch_size):
+            batch = prepared[start : start + self._batch_size]
+            results.extend(self._embed_batch(batch, task_type="RETRIEVAL_DOCUMENT"))
+        return results
+
+    def embed_query(self, query: str) -> list[float]:
+        """Embed a search query using RETRIEVAL_QUERY task type."""
+        stripped = query.strip()
+        if not stripped:
+            raise ValueError("Query text must not be empty.")
+        return self._embed_batch([stripped], task_type="RETRIEVAL_QUERY")[0]
+
+    def _embed_batch(self, inputs: list[str], *, task_type: str) -> list[list[float]]:
+        from google.genai import types
+
+        client = self._get_client()
+        try:
+            response = client.models.embed_content(
+                model=self._model_name,
+                contents=inputs,
+                config=types.EmbedContentConfig(
+                    task_type=task_type,
+                    output_dimensionality=self._dimension,
+                ),
+            )
+        except EmbeddingError:
+            raise
+        except Exception as exc:
+            raise EmbeddingError(
+                "Gemini embedding request failed.",
+                details={"error_type": type(exc).__name__, "model": self._model_name},
+            ) from exc
+
+        raw_embeddings = getattr(response, "embeddings", None)
+        if not raw_embeddings or len(raw_embeddings) != len(inputs):
+            actual = len(raw_embeddings) if raw_embeddings is not None else 0
+            raise EmbeddingError(
+                f"Expected {len(inputs)} embeddings from Gemini, got {actual}.",
+            )
+
+        vectors: list[list[float]] = []
+        for item in raw_embeddings:
+            values = getattr(item, "values", None)
+            if values is None or len(values) != self._dimension:
+                got_dim = len(values) if values is not None else 0
+                raise EmbeddingError(
+                    f"Expected embedding dimension {self._dimension}, got {got_dim}."
+                )
+            floats = [float(x) for x in values]
+            if self._normalize:
+                vectors.append(l2_normalize(floats))
+            else:
+                if any(not math.isfinite(x) for x in floats):
+                    raise EmbeddingError("Embedding vector contains non-finite values.")
+                vectors.append(floats)
+        return vectors
+
+
+def build_embedding_provider(settings: Settings) -> EmbeddingProvider:
+    """Construct the configured EmbeddingProvider (local BGE default or Gemini API)."""
+    if settings.embedding_provider == EmbeddingProviderName.GEMINI:
+        return GeminiEmbedder.from_settings(settings)
+    return SentenceTransformerEmbedder.from_settings(settings)

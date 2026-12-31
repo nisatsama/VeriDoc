@@ -2,8 +2,10 @@
 
 import asyncio
 import logging
+import tempfile
 from dataclasses import dataclass
 from enum import StrEnum
+from pathlib import Path
 from typing import Protocol
 from uuid import UUID
 
@@ -25,6 +27,7 @@ from app.core.exceptions import (
     PDFParsingError,
 )
 from app.core.security import resolve_safe_storage_path
+from app.core.storage import LocalStorageBackend, StorageBackendProtocol
 from app.ingestion.pipeline import IngestionPipeline
 from app.repositories.ingestion_repository import (
     ClaimStatus,
@@ -104,11 +107,13 @@ class IngestionService:
         pipeline: IngestionPipeline,
         settings: Settings,
         cache: CacheBackendProtocol | None = None,
+        storage: StorageBackendProtocol | None = None,
     ) -> None:
         self._session_factory = session_factory
         self._pipeline = pipeline
         self._settings = settings
         self._cache = cache
+        self._storage: StorageBackendProtocol = storage or LocalStorageBackend(settings.storage_dir)
 
     async def process_job(
         self,
@@ -167,11 +172,20 @@ class IngestionService:
 
         assert claim.storage_path is not None
 
+        temp_dir: tempfile.TemporaryDirectory[str] | None = None
         try:
-            pdf_path = resolve_safe_storage_path(self._settings.storage_dir, claim.storage_path)
+            local_path = self._storage.get_local_path_if_available(claim.storage_path)
+            if local_path is not None:
+                doc_path = resolve_safe_storage_path(self._settings.storage_dir, claim.storage_path)
+            else:
+                temp_dir = tempfile.TemporaryDirectory(prefix="veridoc_ingest_")
+                suffix = Path(claim.storage_path).suffix or ".bin"
+                doc_path = Path(temp_dir.name) / f"{document_id}{suffix}"
+                await self._storage.download_to_file(claim.storage_path, doc_path)
+
             pipeline_result = await asyncio.to_thread(
                 self._pipeline.run,
-                pdf_path,
+                doc_path,
                 document_id=document_id,
             )
             async with self._session_factory() as session:
@@ -190,6 +204,8 @@ class IngestionService:
                     enrichment=pipeline_result.enrichment,
                     section_count=pipeline_result.section_count,
                     table_count=pipeline_result.table_count,
+                    embedding_provider=self._settings.embedding_provider.value,
+                    embedding_model=self._settings.active_embedding_model_name,
                 )
         except Exception as exc:
             safe_msg, retryable = classify_and_sanitize_error(exc)
@@ -229,6 +245,9 @@ class IngestionService:
                 attempts=claim.attempts,
                 error_message=safe_msg,
             )
+        finally:
+            if temp_dir is not None:
+                temp_dir.cleanup()
 
         if not persisted:
             logger.info(
@@ -289,3 +308,33 @@ class IngestionService:
                     )
 
         return len(requeued), failed_count
+
+    async def recover_pending_jobs(
+        self,
+        *,
+        queue: IngestionQueueProtocol | None = None,
+    ) -> tuple[int, int, int]:
+        """Recover stale PROCESSING jobs and enqueue leftover QUEUED jobs after restart."""
+        requeued_stale, failed_count = await self.recover_stale_jobs(queue=queue)
+        queued_count = 0
+        if queue is not None:
+            async with self._session_factory() as session:
+                repo = IngestionJobRepository(
+                    session,
+                    embedding_dimension=self._settings.embedding_dimension,
+                )
+                pending = await repo.list_queued_jobs()
+            for target in pending:
+                try:
+                    await queue.enqueue_document_ingestion(target.document_id, target.job_id)
+                    queued_count += 1
+                except Exception as exc:
+                    logger.warning(
+                        "Failed to enqueue pending queued job during startup recovery",
+                        extra={
+                            "document_id": str(target.document_id),
+                            "job_id": str(target.job_id),
+                            "error_type": type(exc).__name__,
+                        },
+                    )
+        return requeued_stale, queued_count, failed_count

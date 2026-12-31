@@ -1,10 +1,11 @@
 """Alembic environment configured for async SQLAlchemy 2.x migrations."""
 
 import asyncio
+import ssl
 from logging.config import fileConfig
 
 from alembic import context
-from app.core.config import get_settings
+from app.core.config import get_settings, normalize_postgres_url_for_asyncpg
 from app.db.base import Base
 from app.db.models import (  # noqa: F401
     Document,
@@ -25,18 +26,19 @@ if config.config_file_name is not None:
 target_metadata = Base.metadata
 
 
-def _get_database_url() -> str:
-    """Resolve database URL from Alembic config override or application settings."""
+def _get_database_url_and_ssl() -> tuple[str, bool]:
+    """Resolve database URL and TLS requirement for Alembic migrations."""
     configured_url = config.get_main_option("sqlalchemy.url")
     if configured_url:
-        return configured_url
-    return get_settings().database_url.get_secret_value()
+        return normalize_postgres_url_for_asyncpg(configured_url)
+    return get_settings().effective_migration_database_url
 
 
 def run_migrations_offline() -> None:
     """Run migrations in 'offline' mode."""
+    url, _ssl_required = _get_database_url_and_ssl()
     context.configure(
-        url=_get_database_url(),
+        url=url,
         target_metadata=target_metadata,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
@@ -62,12 +64,15 @@ def do_run_migrations(connection: Connection) -> None:
 async def run_async_migrations() -> None:
     """Create an async engine and run migrations via run_sync."""
     section = config.get_section(config.config_ini_section, {})
-    section["sqlalchemy.url"] = _get_database_url()
+    url, ssl_required = _get_database_url_and_ssl()
+    section["sqlalchemy.url"] = url
 
+    connect_args = {"ssl": ssl.create_default_context()} if ssl_required else {}
     connectable = async_engine_from_config(
         section,
         prefix="sqlalchemy.",
         poolclass=pool.NullPool,
+        connect_args=connect_args,
     )
 
     async with connectable.connect() as connection:

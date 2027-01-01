@@ -96,6 +96,9 @@ def test_option1_render_blueprint_dockerfile_and_start_script() -> None:
     assert "INGESTION_EXECUTION_MODE" in render_yaml
     assert "in_process" in render_yaml
     assert "STORAGE_BACKEND" in render_yaml
+    assert "DB_POOL_SIZE" in render_yaml
+    assert "DB_MAX_OVERFLOW" in render_yaml
+    assert "S3_REGION\n        sync: false" in render_yaml
     assert "\ndatabases:" not in render_yaml
     assert "type: keyvalue" not in render_yaml
     assert "disk:" not in render_yaml

@@ -3,17 +3,51 @@
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import logging
 import shutil
 from pathlib import Path, PurePosixPath
 from typing import Any, Protocol, runtime_checkable
+from urllib.parse import urlsplit
 
 from app.core.config import Settings
-from app.core.constants import ErrorCode, StorageBackendName
+from app.core.constants import Environment, ErrorCode, StorageBackendName
 from app.core.exceptions import BadRequestError, ServiceUnavailableError
 from app.core.security import resolve_safe_storage_path
 
 logger = logging.getLogger(__name__)
+
+
+def validate_s3_endpoint_url(endpoint_url: str, *, require_https: bool = True) -> str:
+    """Reject SSRF-prone, credential-bearing, or insecure S3/B2 endpoint URLs."""
+    cleaned = endpoint_url.strip()
+    parts = urlsplit(cleaned)
+    if parts.scheme not in (("https",) if require_https else ("https", "http")):
+        raise ServiceUnavailableError(
+            "S3_ENDPOINT_URL must use https:// in production.",
+            code=ErrorCode.SERVICE_UNAVAILABLE,
+        )
+    if not parts.hostname or parts.username or parts.password:
+        raise ServiceUnavailableError(
+            "S3_ENDPOINT_URL must specify a host without embedded credentials.",
+            code=ErrorCode.SERVICE_UNAVAILABLE,
+        )
+    host = parts.hostname.lower()
+    if require_https and host in {"localhost", "127.0.0.1", "::1"}:
+        raise ServiceUnavailableError(
+            "S3_ENDPOINT_URL cannot target loopback addresses in production.",
+            code=ErrorCode.SERVICE_UNAVAILABLE,
+        )
+    try:
+        ip = ipaddress.ip_address(host)
+        if ip.is_link_local or (require_https and (ip.is_private or ip.is_loopback)):
+            raise ServiceUnavailableError(
+                "S3_ENDPOINT_URL cannot target private or link-local IP ranges.",
+                code=ErrorCode.SERVICE_UNAVAILABLE,
+            )
+    except ValueError:
+        pass
+    return cleaned
 
 
 def validate_object_key(storage_key: str) -> str:
@@ -101,6 +135,7 @@ class S3StorageBackend:
         access_key_id: str | None = None,
         secret_access_key: str | None = None,
         region_name: str = "auto",
+        require_https_endpoint: bool = True,
         client: Any | None = None,
     ) -> None:
         if not bucket_name or not bucket_name.strip():
@@ -109,7 +144,11 @@ class S3StorageBackend:
                 code=ErrorCode.SERVICE_UNAVAILABLE,
             )
         self._bucket_name = bucket_name.strip()
-        self._endpoint_url = endpoint_url.strip() if endpoint_url else None
+        self._endpoint_url = (
+            validate_s3_endpoint_url(endpoint_url, require_https=require_https_endpoint)
+            if endpoint_url and endpoint_url.strip()
+            else None
+        )
         self._access_key_id = access_key_id
         self._secret_access_key = secret_access_key
         self._region_name = region_name.strip() or "auto"
@@ -119,6 +158,7 @@ class S3StorageBackend:
         if self._client is None:
             try:
                 import boto3
+                from botocore.config import Config
             except ImportError as exc:
                 raise ServiceUnavailableError(
                     "boto3 is required when STORAGE_BACKEND=s3. Install with `pip install .[s3]`.",
@@ -136,6 +176,7 @@ class S3StorageBackend:
                 aws_access_key_id=self._access_key_id,
                 aws_secret_access_key=self._secret_access_key,
                 region_name=self._region_name,
+                config=Config(signature_version="s3v4"),
             )
         return self._client
 
@@ -242,5 +283,6 @@ def build_storage_backend(settings: Settings) -> StorageBackendProtocol:
                 else None
             ),
             region_name=settings.s3_region,
+            require_https_endpoint=(settings.app_env == Environment.PRODUCTION),
         )
     return LocalStorageBackend(settings.storage_dir)

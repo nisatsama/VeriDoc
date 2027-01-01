@@ -12,6 +12,7 @@ from app.core.storage import (
     LocalStorageBackend,
     S3StorageBackend,
     validate_object_key,
+    validate_s3_endpoint_url,
 )
 
 
@@ -95,3 +96,25 @@ async def test_s3_storage_backend_round_trip_and_missing_cleanup(tmp_path: Path)
 
     with pytest.raises(ServiceUnavailableError):
         S3StorageBackend(bucket_name="")
+
+
+@pytest.mark.unit
+def test_validate_s3_endpoint_url_blocks_ssrf_and_insecure_production_urls() -> None:
+    """S3 endpoint validator rejects metadata IPs, embedded creds, and HTTP in production."""
+    assert (
+        validate_s3_endpoint_url("https://s3.us-west-004.backblazeb2.com", require_https=True)
+        == "https://s3.us-west-004.backblazeb2.com"
+    )
+    assert (
+        validate_s3_endpoint_url("http://localhost:9000", require_https=False)
+        == "http://localhost:9000"
+    )
+    for bad in (
+        "http://s3.us-west-004.backblazeb2.com",
+        "https://169.254.169.254/latest/meta-data",
+        "http://169.254.169.254/latest/meta-data",
+        "https://127.0.0.1:9000",
+        "https://user:pass@s3.us-west-004.backblazeb2.com",
+    ):
+        with pytest.raises(ServiceUnavailableError):
+            validate_s3_endpoint_url(bad, require_https=True)

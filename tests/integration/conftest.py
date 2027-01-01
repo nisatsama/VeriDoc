@@ -12,7 +12,7 @@ from alembic import command
 from alembic.config import Config
 from app.api.dependencies import get_ingestion_queue, get_redis_health_status
 from app.core.config import Settings
-from app.core.constants import Environment, LogFormat
+from app.core.constants import Environment, LLMProviderName, LogFormat
 from app.main import create_app
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -155,6 +155,8 @@ def integration_settings(integration_db_url: str, tmp_path: Path) -> Settings:
         database_url=integration_db_url,  # type: ignore[arg-type]
         storage_dir=storage,
         max_upload_size_mb=1,
+        llm_provider=LLMProviderName.GEMINI,
+        gemini_api_key=None,
     )
 
 

@@ -558,7 +558,7 @@ class DocumentService:
             existed = await self._storage.delete_object(storage_key)
             if not existed:
                 logger.warning(
-                    "Stored document already missing during deletion",
+                    "Stored document was missing or could not be removed during deletion",
                     extra={"document_id": str(document_id), "storage_key": storage_key},
                 )
         except OSError as exc:

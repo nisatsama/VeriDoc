@@ -59,7 +59,9 @@ Both `BAAI/bge-small-en-v1.5` and `gemini-embedding-001` (`output_dimensionality
 | `S3_BUCKET_NAME` | Your private Backblaze B2 bucket name | Yes |
 | `S3_ACCESS_KEY_ID` | Backblaze B2 Application Key ID (`keyID`) | Yes |
 | `S3_SECRET_ACCESS_KEY` | Backblaze B2 Application Key (`applicationKey`) | Yes |
-| `S3_REGION` | Region matching B2 endpoint (or `auto`) | Yes |
+| `S3_REGION` | Region matching B2 endpoint (e.g. `us-west-004` for Backblaze B2; `auto` for R2) | Yes |
+| `DB_POOL_SIZE` | `3` (lower memory footprint for 512 MB Render Free) | Optional |
+| `DB_MAX_OVERFLOW` | `5` | Optional |
 | `EMBEDDING_PROVIDER` | `gemini` | Yes |
 | `GEMINI_EMBEDDING_MODEL` | `gemini-embedding-001` | Yes |
 | `EMBEDDING_DIMENSION` | `384` | Yes |

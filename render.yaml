@@ -56,8 +56,13 @@ services:
         sync: false
       - key: S3_SECRET_ACCESS_KEY
         sync: false
+      # Match the region in S3_ENDPOINT_URL (e.g. us-west-004 for Backblaze B2; auto for R2)
       - key: S3_REGION
-        value: auto
+        sync: false
+      - key: DB_POOL_SIZE
+        value: "3"
+      - key: DB_MAX_OVERFLOW
+        value: "5"
       - key: MAX_UPLOAD_SIZE_MB
         value: "20"
       - key: EMBEDDING_PROVIDER

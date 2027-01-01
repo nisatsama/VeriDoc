@@ -68,6 +68,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             processor=ingestion_service,
             concurrency=settings.ingestion_in_process_concurrency,
             retry_delay_seconds=float(settings.ingestion_retry_delay_seconds),
+            recovery_callback=lambda: ingestion_service.recover_pending_jobs(queue=dispatcher),
+            recovery_interval_seconds=60.0,
         )
         await dispatcher.start()
         app.state.in_process_dispatcher = dispatcher
@@ -85,6 +87,25 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                     "stale_failed": stale_failed,
                 },
             )
+            from app.repositories.document_repository import DocumentRepository
+
+            async with app.state.db_session_factory() as check_session:
+                mismatch_count = await DocumentRepository(
+                    check_session
+                ).count_embedding_model_mismatches(
+                    expected_provider=settings.embedding_provider.value,
+                    expected_model=settings.active_embedding_model_name,
+                )
+            if mismatch_count > 0:
+                logger.error(
+                    "Embedding model mismatch detected across completed documents; "
+                    "re-ingest mismatched documents to avoid mixing vector spaces.",
+                    extra={
+                        "mismatch_count": mismatch_count,
+                        "expected_provider": settings.embedding_provider.value,
+                        "expected_model": settings.active_embedding_model_name,
+                    },
+                )
         except Exception as exc:
             logger.warning(
                 "In-process startup recovery skipped due to startup error",

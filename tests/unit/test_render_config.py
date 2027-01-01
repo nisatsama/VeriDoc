@@ -117,3 +117,13 @@ def test_option1_render_blueprint_dockerfile_and_start_script() -> None:
     assert "alembic upgrade head" in script_text
     assert "exec uvicorn app.main:app" in script_text
     assert "${PORT:-10000}" in script_text
+
+
+@pytest.mark.unit
+def test_ci_render_smoke_and_security_audit_configuration() -> None:
+    """Verify CI smoke test allows pgvector's numpy dep and pip-audit skips editable strictly."""
+    ci_yaml = (_REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    assert "for pkg in ('torch', 'sentence_transformers'):" in ci_yaml
+    assert "SLIM_RENDER_IMAGE_OK" in ci_yaml
+    assert "pip-audit --skip-editable --strict --desc" in ci_yaml
+    assert "continue-on-error: true" not in ci_yaml

@@ -1,5 +1,6 @@
 # Slim production image for Render Free (512 MB RAM) — Option 1.
-# Excludes torch, sentence-transformers, and numpy by NOT installing .[local-ml].
+# Excludes torch and sentence-transformers by NOT installing .[local-ml].
+# Note: numpy remains installed as a required transitive dependency of pgvector==0.3.6.
 # Uses Gemini Embedding API (384-dim) + Backblaze B2 (boto3 via .[s3]) + Neon PG + Upstash Redis.
 # For local BGE inference, use the standard ./Dockerfile instead.
 

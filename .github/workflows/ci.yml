@@ -128,7 +128,6 @@ jobs:
       VERIDOC_TEST_REDIS_URL: redis://localhost:6379/15
       DATABASE_URL: postgresql+asyncpg://veridoc:veridoc_test_password@localhost:5432/veridoc_test
       REDIS_URL: redis://localhost:6379/15
-      LLM_PROVIDER: mock
 
     steps:
       - name: Check out repository
@@ -153,6 +152,30 @@ jobs:
 
       - name: Run deterministic integration tests (no Hugging Face downloads)
         run: pytest tests/integration -m "integration and not model_integration" -v
+
+  render-image-smoke:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Build slim Dockerfile.render image
+        run: docker build -f Dockerfile.render -t veridoc-render:ci .
+
+      - name: Verify local ML packages excluded and measure Linux RSS
+        run: |
+          docker run --rm --entrypoint python veridoc-render:ci -c "
+          import importlib.util
+          for pkg in ('torch', 'sentence_transformers', 'numpy'):
+              assert importlib.util.find_spec(pkg) is None, f'{pkg} must not be installed'
+          import app.main
+          with open('/proc/self/status', encoding='utf-8') as f:
+              for line in f:
+                  if line.startswith(('VmRSS:', 'VmHWM:')):
+                      print(line.strip())
+          print('SLIM_RENDER_IMAGE_OK')
+          "
 
   security-audit:
     runs-on: ubuntu-latest

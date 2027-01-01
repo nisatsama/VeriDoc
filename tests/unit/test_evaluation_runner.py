@@ -138,9 +138,16 @@ def test_api_exposes_only_read_only_evaluation_endpoints() -> None:
     app = create_app()
     eval_routes: list[tuple[str, set[str]]] = []
     for route in app.routes:
-        path = getattr(route, "path", "")
-        if "/evaluations" in path:
-            eval_routes.append((path, set(getattr(route, "methods", set()) or set())))
+        # FastAPI 0.170+ stores included routers lazily as _IncludedRouter instances.
+        subroutes = (
+            route.effective_route_contexts()
+            if hasattr(route, "effective_route_contexts")
+            else (route,)
+        )
+        for subroute in subroutes:
+            path = getattr(subroute, "path", "")
+            if "/evaluations" in path:
+                eval_routes.append((path, set(getattr(subroute, "methods", set()) or set())))
 
     assert ("/api/v1/evaluations/results", {"GET"}) in eval_routes
     assert ("/api/v1/evaluations/results/{run_id}", {"GET"}) in eval_routes

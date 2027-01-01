@@ -9,7 +9,8 @@ description = "VeriDoc — AI-Powered Document Intelligence & Trustworthy RAG Pl
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [
-    "fastapi==0.115.12",
+    "fastapi==0.170.9",
+    "starlette>=1.6.0,<2.0",
     "uvicorn[standard]==0.34.0",
     "pydantic==2.10.6",
     "pydantic-settings==2.8.1",
@@ -21,8 +22,8 @@ dependencies = [
     "pymupdf==1.25.5",
     "python-docx==1.1.2",
     "langdetect==1.0.9",
-    "python-multipart==0.0.20",
-    "python-dotenv==1.0.1",
+    "python-multipart==0.0.37",
+    "python-dotenv==1.2.5",
     "redis==5.3.1",
     "google-genai==2.8.0",
 ]
@@ -43,7 +44,8 @@ dev = [
     "ruff==0.9.10",
 ]
 frontend = [
-    "streamlit==1.44.1",
+    "streamlit==1.69.0",
+    "pillow>=13.0.0,<14.0",
     "httpx==0.28.1",
     "pydantic==2.10.6",
     "pydantic-settings==2.8.1",

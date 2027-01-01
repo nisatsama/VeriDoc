@@ -277,7 +277,7 @@ def test_chat_page_renders_verified_citations_and_handles_missing_metadata() -> 
     stub = StubFrontendClient(abstained=False, missing_citation_meta=False)
     at = _new_app_test(stub, page="Ask Documents")
 
-    at.text_area(key="chat_question_input").input("How many PTO days are granted?").run()
+    at.text_area(key="chat_question_input").input("How many PTO days are granted?")
     submit_btn = [b for b in at.button if b.label == "Ask Question"][0]
     submit_btn.click().run()
 
@@ -290,7 +290,7 @@ def test_chat_page_renders_verified_citations_and_handles_missing_metadata() -> 
     # Incomplete citation metadata triggers explicit warning badge rather than Verified claim
     stub_missing = StubFrontendClient(abstained=False, missing_citation_meta=True)
     at_missing = _new_app_test(stub_missing, page="Ask Documents")
-    at_missing.text_area(key="chat_question_input").input("Missing meta test").run()
+    at_missing.text_area(key="chat_question_input").input("Missing meta test")
     submit_missing = [b for b in at_missing.button if b.label == "Ask Question"][0]
     submit_missing.click().run()
     assert not at_missing.exception
@@ -303,7 +303,7 @@ def test_chat_page_renders_abstention_clearly_without_error() -> None:
     stub = StubFrontendClient(abstained=True)
     at = _new_app_test(stub, page="Ask Documents")
 
-    at.text_area(key="chat_question_input").input("What is the CEO bonus formula?").run()
+    at.text_area(key="chat_question_input").input("What is the CEO bonus formula?")
     submit_btn = [b for b in at.button if b.label == "Ask Question"][0]
     submit_btn.click().run()
 
@@ -369,7 +369,7 @@ def test_chat_page_displays_backend_error_cleanly_on_llm_config_failure() -> Non
             )
 
     at = _new_app_test(FailingChatClient(), page="Ask Documents")
-    at.text_area(key="chat_question_input").input("What is the travel reimbursement limit?").run()
+    at.text_area(key="chat_question_input").input("What is the travel reimbursement limit?")
     submit_btn = [b for b in at.button if b.label == "Ask Question"][0]
     submit_btn.click().run()
 

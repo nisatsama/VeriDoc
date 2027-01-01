@@ -117,3 +117,33 @@ def test_option1_render_blueprint_dockerfile_and_start_script() -> None:
     assert "alembic upgrade head" in script_text
     assert "exec uvicorn app.main:app" in script_text
     assert "${PORT:-10000}" in script_text
+
+
+@pytest.mark.unit
+def test_ci_render_smoke_and_security_audit_configuration() -> None:
+    """Verify CI smoke test allows pgvector's numpy dep and pip-audit excludes only editable."""
+    ci_yaml = (_REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    assert "for pkg in ('torch', 'sentence_transformers'):" in ci_yaml
+    assert "SLIM_RENDER_IMAGE_OK" in ci_yaml
+    assert "pip freeze --exclude-editable > /tmp/audit-requirements.txt" in ci_yaml
+    assert "pip-audit -r /tmp/audit-requirements.txt --no-deps --strict --desc" in ci_yaml
+    assert "continue-on-error: true" not in ci_yaml
+
+
+@pytest.mark.unit
+def test_app_main_and_nlp_modules_do_not_eagerly_import_sklearn() -> None:
+    """Verify slim Render image can import app.main without scikit-learn installed."""
+    import subprocess
+    import sys
+
+    code = (
+        "import sys; import app.main; "
+        "assert 'sklearn' not in sys.modules, 'sklearn must be lazy-imported'"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr

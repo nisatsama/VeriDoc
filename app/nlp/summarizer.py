@@ -1,13 +1,14 @@
 """Extractive summarization interface and TF-IDF TextRank implementation."""
 
-from typing import Protocol, runtime_checkable
+from __future__ import annotations
 
-import numpy as np
-from sklearn.feature_extraction.text import TfidfVectorizer
-from sklearn.metrics.pairwise import cosine_similarity
+from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
 from app.nlp.models import DocumentSummary
 from app.nlp.segmentation import split_sentences
+
+if TYPE_CHECKING:
+    import numpy as np
 
 
 @runtime_checkable
@@ -26,6 +27,8 @@ def _pagerank_scores(
     similarity: np.ndarray, *, damping: float = 0.85, iters: int = 30
 ) -> np.ndarray:
     """Run deterministic power-iteration PageRank over a sentence similarity graph."""
+    import numpy as np
+
     n = similarity.shape[0]
     if n == 0:
         return np.array([], dtype=np.float64)
@@ -74,6 +77,10 @@ class TextRankSummarizer:
                 sentences=sentences,
                 method=self.method_name,
             )
+
+        import numpy as np
+        from sklearn.feature_extraction.text import TfidfVectorizer
+        from sklearn.metrics.pairwise import cosine_similarity
 
         vectorizer = TfidfVectorizer(
             stop_words="english",

@@ -12,7 +12,8 @@ RUN addgroup --system veridoc && adduser --system --ingroup veridoc veridoc
 
 RUN pip install --upgrade pip \
     && pip install --no-cache-dir \
-        streamlit==1.44.1 \
+        streamlit==1.69.0 \
+        pillow==13.0.0 \
         httpx==0.28.1 \
         pydantic==2.10.6 \
         pydantic-settings==2.8.1

@@ -17,10 +17,10 @@
 **Total monthly cost: $0.00/month**
 
 ### Why This Fits Render Free (512 MB RAM)
-- `Dockerfile.render` installs `.[s3]` **without** `torch`, `sentence-transformers`, or `numpy` (kept in `.[local-ml]` for local dev and Docker Compose!).
+- `Dockerfile.render` installs `.[s3]` **without** `torch` or `sentence-transformers` (kept in `.[local-ml]` for local dev and Docker Compose; `numpy` remains installed transitively because `pgvector==0.3.6` requires it).
 - `INGESTION_EXECUTION_MODE=in_process` runs a bounded, single-concurrency (`1`) PostgreSQL-backed ingestion dispatcher inside FastAPI's event loop — **no second Python OS process** and **no untracked `asyncio.create_task()` calls**.
 - On startup, `lifespan()` recovers stale `PROCESSING` jobs and resumes leftover `QUEUED` jobs from PostgreSQL, surviving Render 15-minute idle spin-downs and restarts.
-- **Note on measured container RAM**: Docker Desktop is unavailable on this local Windows host, so **actual Linux container cgroup RSS has NOT been measured yet**. Local Python 3.12 import RSS of `app.main` without PyTorch/sentence-transformers was **304.0 MB** (expect even lower in Linux `Dockerfile.render` without `numpy`). Verify live peak memory in Render's **Metrics** tab after deploy!
+- **Note on measured container RAM**: Docker Desktop is unavailable on this local Windows host, so **actual Render/Linux container cgroup RSS is verified via GitHub Actions `render-image-smoke` and the Render Metrics tab after deploy**. Local Python 3.12 import RSS of `app.main` without PyTorch/`sentence-transformers` was **304.0 MB**; confirm live peak memory in Render's **Metrics** tab after deploy!
 
 ---
 

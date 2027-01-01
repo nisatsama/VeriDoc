@@ -3,9 +3,6 @@
 import re
 from typing import Protocol, runtime_checkable
 
-import numpy as np
-from sklearn.feature_extraction.text import TfidfVectorizer
-
 from app.nlp.models import Keyphrase
 from app.nlp.segmentation import split_paragraphs
 
@@ -39,6 +36,9 @@ class TfidfKeyphraseExtractor:
         segments = split_paragraphs(cleaned)
         if not segments:
             return []
+
+        import numpy as np
+        from sklearn.feature_extraction.text import TfidfVectorizer
 
         vectorizer = TfidfVectorizer(
             ngram_range=(1, 2),

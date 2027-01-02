@@ -24,7 +24,7 @@ from app.core.exceptions import (
     LLMTimeoutError,
 )
 from app.db.models.query_log import QueryLog
-from app.llm.output_parser import parse_llm_json_output
+from app.llm.output_parser import StructuredLLMOutput, parse_llm_json_output
 from app.llm.prompts import build_grounded_prompt
 from app.llm.provider import LLMRequest, build_llm_provider
 from app.llm.providers.gemini import GeminiLLMProvider
@@ -695,3 +695,127 @@ async def test_gemini_provider_logs_safe_structured_error_without_secrets(
     assert prompt_marker not in combined
     assert "[REDACTED_API_KEY]" in rec.gemini_error_message  # type: ignore[attr-defined]
     assert "[REDACTED_TOKEN]" in rec.gemini_error_message  # type: ignore[attr-defined]
+
+
+def _collect_schema_keys(node: Any) -> set[str]:
+    """Recursively collect every dict key from a serialized JSON/SDK schema tree."""
+    keys: set[str] = set()
+    if isinstance(node, dict):
+        for key, value in node.items():
+            keys.add(key)
+            keys.update(_collect_schema_keys(value))
+    elif isinstance(node, list):
+        for item in node:
+            keys.update(_collect_schema_keys(item))
+    elif hasattr(node, "model_dump"):
+        keys.update(_collect_schema_keys(node.model_dump(exclude_none=True)))
+    return keys
+
+
+@pytest.mark.unit
+async def test_gemini_response_schema_strips_additional_properties_via_sdk_serialization() -> None:
+    """Gemini request omits additional_properties recursively while keeping strict validation."""
+    from google.genai.models import _GenerateContentConfig_to_mldev
+
+    captured_configs: list[Any] = []
+
+    async def _ok_handler(*, model: str, contents: Any, config: Any) -> _FakeGenAIResponse:  # noqa: ARG001
+        captured_configs.append(config)
+        return _FakeGenAIResponse(
+            json.dumps(
+                {
+                    "status": "INSUFFICIENT_EVIDENCE",
+                    "answer": "Not found.",
+                    "evidence_references": [],
+                    "sufficiency_explanation": "No relevant passage.",
+                }
+            )
+        )
+
+    provider = GeminiLLMProvider(
+        api_key=SecretStr("test-key-schema"),
+        model_name="gemini-2.5-flash",
+        client=_FakeGenAIClient(_ok_handler),
+    )
+    await provider.generate(
+        LLMRequest(
+            system_instruction="sys",
+            user_prompt="user",
+            temperature=0.0,
+            max_output_tokens=1024,
+            timeout_seconds=10.0,
+            response_schema=StructuredLLMOutput,
+        )
+    )
+
+    assert len(captured_configs) == 1
+    wire_cfg = _GenerateContentConfig_to_mldev(None, captured_configs[0], {})
+    wire_schema = wire_cfg["responseSchema"]
+    dumped_by_alias = wire_schema.model_dump(exclude_none=True, by_alias=True)
+    dumped_python = wire_schema.model_dump(exclude_none=True)
+
+    # Neither snake_case nor camelCase additionalProperties may appear anywhere (incl. items).
+    assert "additional_properties" not in _collect_schema_keys(dumped_python)
+    assert "additionalProperties" not in _collect_schema_keys(dumped_by_alias)
+    assert "additional_properties" not in _collect_schema_keys(
+        dumped_by_alias["properties"]["evidence_references"]["items"]
+    )
+    assert "additionalProperties" not in _collect_schema_keys(
+        dumped_by_alias["properties"]["evidence_references"]["items"]
+    )
+
+    # Supported schema structure, required fields, types, enums, descriptions, and formats remain.
+    assert dumped_by_alias["type"] == "OBJECT"
+    assert dumped_by_alias["description"]
+    assert dumped_by_alias["required"] == [
+        "status",
+        "answer",
+        "evidence_references",
+        "sufficiency_explanation",
+    ]
+    assert dumped_by_alias["properties"]["status"]["enum"] == [
+        "ANSWERED",
+        "INSUFFICIENT_EVIDENCE",
+    ]
+    evidence_items = dumped_by_alias["properties"]["evidence_references"]["items"]
+    assert evidence_items["type"] == "OBJECT"
+    assert evidence_items["required"] == ["document_id", "chunk_id"]
+    assert evidence_items["properties"]["document_id"]["format"] == "uuid"
+    assert evidence_items["properties"]["chunk_id"]["format"] == "uuid"
+    assert evidence_items["properties"]["page_number"]["minimum"] == 1.0
+    assert dumped_by_alias["properties"]["supporting_facts"]["type"] == "ARRAY"
+
+    # Application-side Pydantic validation remains strictly extra="forbid".
+    with pytest.raises(LLMOutputValidationError):
+        parse_llm_json_output(
+            json.dumps(
+                {
+                    "status": "INSUFFICIENT_EVIDENCE",
+                    "answer": "Not found.",
+                    "evidence_references": [],
+                    "sufficiency_explanation": "No relevant passage.",
+                    "unexpected_extra": "must-be-rejected",
+                }
+            ),
+            provider="gemini",
+            model="gemini-2.5-flash",
+        )
+    with pytest.raises(LLMOutputValidationError):
+        parse_llm_json_output(
+            json.dumps(
+                {
+                    "status": "ANSWERED",
+                    "answer": "Found.",
+                    "evidence_references": [
+                        {
+                            "document_id": str(uuid.uuid4()),
+                            "chunk_id": str(uuid.uuid4()),
+                            "unexpected_item_field": "must-be-rejected",
+                        }
+                    ],
+                    "sufficiency_explanation": "Supported.",
+                }
+            ),
+            provider="gemini",
+            model="gemini-2.5-flash",
+        )

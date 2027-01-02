@@ -3,17 +3,25 @@
 from __future__ import annotations
 
 import logging
+import sys
+from pathlib import Path
 
 import streamlit as st
 
-from frontend.api_client import VeriDocAPIClient
-from frontend.config import get_frontend_settings
-from frontend.exceptions import BackendAPIError, BackendConnectionError
-from frontend.pages import get_api_client
-from frontend.pages.chat import render_chat_page
-from frontend.pages.dashboard import render_dashboard_page
-from frontend.pages.documents import render_documents_page
-from frontend.pages.evaluation import render_evaluation_page
+# Ensure the repository root is importable when Streamlit runs frontend/app.py
+# directly (e.g. Streamlit Community Cloud without an editable package install).
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
+from frontend.api_client import VeriDocAPIClient  # noqa: E402
+from frontend.config import get_frontend_settings  # noqa: E402
+from frontend.exceptions import BackendAPIError, BackendConnectionError  # noqa: E402
+from frontend.pages import get_api_client  # noqa: E402
+from frontend.pages.chat import render_chat_page  # noqa: E402
+from frontend.pages.dashboard import render_dashboard_page  # noqa: E402
+from frontend.pages.documents import render_documents_page  # noqa: E402
+from frontend.pages.evaluation import render_evaluation_page  # noqa: E402
 
 logger = logging.getLogger(__name__)
 

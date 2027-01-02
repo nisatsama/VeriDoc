@@ -1,0 +1,10 @@
+# Streamlit Community Cloud & local server configuration.
+# Must remain at the repository root even when the entrypoint is frontend/app.py.
+
+[server]
+headless = true
+# Align frontend upload cap with the Render backend MAX_UPLOAD_SIZE_MB=20.
+maxUploadSize = 20
+
+[browser]
+gatherUsageStats = false

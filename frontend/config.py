@@ -18,14 +18,17 @@ class FrontendSettings(BaseSettings):
     )
 
     app_name: str = Field(default="VeriDoc", min_length=1, max_length=100)
-    backend_base_url: str = Field(default="http://localhost:8000", min_length=1)
+    backend_base_url: str = Field(
+        default="https://veridoc-api-x8ak.onrender.com",
+        min_length=1,
+    )
     api_v1_prefix: str = Field(default="/api/v1", min_length=1)
     veridoc_api_key: SecretStr | None = Field(default=None)
-    request_timeout_seconds: Annotated[float, Field(gt=0.0, le=300.0)] = 35.0
-    upload_timeout_seconds: Annotated[float, Field(gt=0.0, le=300.0)] = 60.0
+    request_timeout_seconds: Annotated[float, Field(gt=0.0, le=300.0)] = 60.0
+    upload_timeout_seconds: Annotated[float, Field(gt=0.0, le=300.0)] = 90.0
     max_upload_size_mb: Annotated[int, Field(ge=1, le=200)] = 20
     status_poll_interval_seconds: Annotated[float, Field(ge=1.0, le=60.0)] = 2.0
-    status_poll_max_checks: Annotated[int, Field(ge=1, le=300)] = 30
+    status_poll_max_checks: Annotated[int, Field(ge=1, le=300)] = 45
     default_top_k: Annotated[int, Field(ge=1, le=20)] = 5
 
     @field_validator("backend_base_url")

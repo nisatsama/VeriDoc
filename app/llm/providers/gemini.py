@@ -2,6 +2,8 @@
 
 import asyncio
 import inspect
+import json
+import logging
 import time
 from collections.abc import Callable
 from typing import Any
@@ -14,7 +16,55 @@ from pydantic import SecretStr
 
 from app.core.constants import LLMProviderName
 from app.core.exceptions import LLMConfigurationError, LLMProviderError, LLMTimeoutError
+from app.core.logging import redact_sensitive_text, request_id_var
 from app.llm.provider import LLMRequest, LLMResponse, TokenUsage
+
+logger = logging.getLogger(__name__)
+
+_MAX_ERROR_MESSAGE_CHARS = 500
+_MAX_ERROR_DETAILS_CHARS = 1000
+
+
+def _sanitize_error_text(value: Any, *, max_chars: int) -> str | None:
+    """Convert an upstream error field into a redacted, length-bounded string."""
+    if value is None:
+        return None
+    text = value if isinstance(value, str) else json.dumps(value, default=str, ensure_ascii=False)
+    cleaned = redact_sensitive_text(text).strip()
+    if not cleaned:
+        return None
+    if len(cleaned) > max_chars:
+        return f"{cleaned[:max_chars]}...[truncated]"
+    return cleaned
+
+
+def _extract_safe_genai_error_details(exc: genai_errors.APIError) -> dict[str, Any]:
+    """Extract redacted, bounded diagnostic metadata from a google-genai APIError."""
+    status_code = getattr(exc, "code", None)
+    gemini_status = _sanitize_error_text(getattr(exc, "status", None), max_chars=100)
+    gemini_message = _sanitize_error_text(
+        getattr(exc, "message", None),
+        max_chars=_MAX_ERROR_MESSAGE_CHARS,
+    )
+    raw_details = getattr(exc, "details", None)
+    if isinstance(raw_details, dict) and isinstance(raw_details.get("error"), dict):
+        # Log the structured RPC error payload without duplicating raw HTTP wrappers.
+        error_payload = raw_details["error"]
+        details_source: Any = error_payload.get("details") or {
+            k: v
+            for k, v in error_payload.items()
+            if k in {"code", "status", "message", "errors", "details"}
+        }
+    else:
+        details_source = raw_details
+    gemini_details = _sanitize_error_text(details_source, max_chars=_MAX_ERROR_DETAILS_CHARS)
+
+    return {
+        "http_status": status_code,
+        "gemini_status": gemini_status,
+        "gemini_error_message": gemini_message,
+        "gemini_error_details": gemini_details,
+    }
 
 
 def _extract_usage_metadata(response: Any, *, model_name: str) -> TokenUsage:
@@ -144,6 +194,17 @@ class GeminiLLMProvider:
             ) from exc
         except genai_errors.APIError as exc:
             status_code = getattr(exc, "code", None)
+            safe_error = _extract_safe_genai_error_details(exc)
+            resolved_request_id = request.request_id or request_id_var.get()
+            logger.warning(
+                "Gemini API request failed",
+                extra={
+                    "provider": self.provider_name,
+                    "model": self._model_name,
+                    "request_id": resolved_request_id,
+                    **safe_error,
+                },
+            )
             if status_code in (401, 403):
                 raise LLMConfigurationError(
                     "Gemini API authentication failed; verify GEMINI_API_KEY configuration.",

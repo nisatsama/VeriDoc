@@ -619,3 +619,79 @@ async def test_prompt_delimits_history_and_generation_service_tracks_conversatio
     assert second.metadata.history_turns_used == 1
     assert "<conversation_history" in mock_llm.requests[1].user_prompt
     assert repo.records[0].conversation_id == "conv-123"
+
+
+@pytest.mark.unit
+async def test_gemini_provider_logs_safe_structured_error_without_secrets(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """HTTP 400 APIError logs status, message, details, provider, model, and request_id safely."""
+    secret_key = "AIzaSyFakeSecretKeyValueForUnitTest99999"
+    prompt_marker = "CONFIDENTIAL_USER_DOCUMENT_BODY_DO_NOT_LOG"
+    auth_marker = "Bearer super-secret-bearer-token-xyz"
+
+    async def _bad_request_handler(**_: Any) -> Any:
+        raise genai_errors.ClientError(
+            400,
+            {
+                "error": {
+                    "code": 400,
+                    "status": "INVALID_ARGUMENT",
+                    "message": f"Invalid responseSchema field (key={secret_key}, {auth_marker})",
+                    "details": [
+                        {
+                            "@type": "type.googleapis.com/google.rpc.BadRequest",
+                            "fieldViolations": [
+                                {
+                                    "field": "generation_config.response_schema",
+                                    "description": "Unknown name additional_properties",
+                                }
+                            ],
+                        }
+                    ],
+                }
+            },
+        )
+
+    provider = GeminiLLMProvider(
+        api_key=SecretStr(secret_key),
+        model_name="gemini-2.5-flash",
+        client=_FakeGenAIClient(_bad_request_handler),
+    )
+
+    caplog.set_level("WARNING", logger="app.llm.providers.gemini")
+    with pytest.raises(LLMProviderError) as exc_info:
+        await provider.generate(
+            LLMRequest(
+                system_instruction=f"sys {prompt_marker}",
+                user_prompt=f"user {prompt_marker}",
+                temperature=0.0,
+                max_output_tokens=1024,
+                timeout_seconds=10.0,
+                request_id="req-gemini-400-test",
+            )
+        )
+
+    # Existing API error contract and details remain unchanged.
+    assert exc_info.value.code == ErrorCode.LLM_PROVIDER_ERROR
+    assert exc_info.value.message == "Gemini API request failed (status=400)."
+    assert exc_info.value.details == {"status_code": 400}
+
+    records = [r for r in caplog.records if r.name == "app.llm.providers.gemini"]
+    assert len(records) == 1
+    rec = records[0]
+    assert rec.provider == "gemini"  # type: ignore[attr-defined]
+    assert rec.model == "gemini-2.5-flash"  # type: ignore[attr-defined]
+    assert rec.request_id == "req-gemini-400-test"  # type: ignore[attr-defined]
+    assert rec.http_status == 400  # type: ignore[attr-defined]
+    assert rec.gemini_status == "INVALID_ARGUMENT"  # type: ignore[attr-defined]
+    assert "Invalid responseSchema field" in rec.gemini_error_message  # type: ignore[attr-defined]
+    assert "additional_properties" in rec.gemini_error_details  # type: ignore[attr-defined]
+
+    # Secrets, auth headers, system instructions, and user document contents must never appear.
+    combined = f"{rec.getMessage()} {rec.gemini_error_message} {rec.gemini_error_details}"  # type: ignore[attr-defined]
+    assert secret_key not in combined
+    assert "super-secret-bearer-token-xyz" not in combined
+    assert prompt_marker not in combined
+    assert "[REDACTED_API_KEY]" in rec.gemini_error_message  # type: ignore[attr-defined]
+    assert "[REDACTED_TOKEN]" in rec.gemini_error_message  # type: ignore[attr-defined]

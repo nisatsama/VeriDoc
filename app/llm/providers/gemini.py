@@ -12,7 +12,7 @@ import httpx
 from google import genai
 from google.genai import errors as genai_errors
 from google.genai import types as genai_types
-from pydantic import SecretStr
+from pydantic import BaseModel, SecretStr
 
 from app.core.constants import LLMProviderName
 from app.core.exceptions import LLMConfigurationError, LLMProviderError, LLMTimeoutError
@@ -65,6 +65,39 @@ def _extract_safe_genai_error_details(exc: genai_errors.APIError) -> dict[str, A
         "gemini_error_message": gemini_message,
         "gemini_error_details": gemini_details,
     }
+
+
+def _strip_additional_properties(node: Any) -> Any:
+    """Recursively remove additionalProperties/additional_properties keys for Gemini."""
+    if isinstance(node, dict):
+        return {
+            key: _strip_additional_properties(value)
+            for key, value in node.items()
+            if key not in {"additionalProperties", "additional_properties"}
+        }
+    if isinstance(node, list):
+        return [_strip_additional_properties(item) for item in node]
+    return node
+
+
+def _build_gemini_response_schema(response_schema: Any) -> Any:
+    """Convert a Pydantic model, dict, or Schema to a Gemini-compatible response_schema.
+
+    google-genai 2.8.0 maps Pydantic `extra="forbid"` (`additionalProperties: false`) to
+    `additional_properties=False` inside `Schema`, which Gemini's `responseSchema` API rejects
+    with HTTP 400 INVALID_ARGUMENT. Application-side Pydantic validation remains strict.
+    """
+    if response_schema is None:
+        return None
+    if isinstance(response_schema, type) and issubclass(response_schema, BaseModel):
+        return _strip_additional_properties(response_schema.model_json_schema())
+    if isinstance(response_schema, genai_types.Schema):
+        return _strip_additional_properties(
+            response_schema.model_dump(exclude_none=True, by_alias=True)
+        )
+    if isinstance(response_schema, dict):
+        return _strip_additional_properties(response_schema)
+    return response_schema
 
 
 def _extract_usage_metadata(response: Any, *, model_name: str) -> TokenUsage:
@@ -176,7 +209,7 @@ class GeminiLLMProvider:
             temperature=request.temperature,
             max_output_tokens=request.max_output_tokens,
             response_mime_type="application/json",
-            response_schema=request.response_schema,
+            response_schema=_build_gemini_response_schema(request.response_schema),
         )
         client = self._get_client()
 
